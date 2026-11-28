@@ -14,10 +14,11 @@ import { Input, Textarea } from '../components/ui/FormField';
 import { PageLoader, ErrorBanner, EmptyState } from '../components/ui/States';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { judgesApi, categoriesApi } from '../api/client';
+import { judgesApi, categoriesApi, API_BASE } from '../api/client';
 
 const MANAGE_ROLES = ['SuperAdmin', 'Chairman'];
-const blank = () => ({ full_name: '', bio: '', detailed_bio: '', category_bios: {}, expertise: [], phone: '', whatsapp: '', email: '' });
+const asset = (u) => (!u ? null : /^https?:\/\//.test(u) ? u : `${API_BASE}${u}`);
+const blank = () => ({ full_name: '', bio: '', detailed_bio: '', category_bios: {}, expertise: [], phone: '', whatsapp: '', email: '', photo_url: '' });
 
 function ExpertisePicker({ categories, value, onChange }) {
   const toggle = (code) => {
@@ -58,6 +59,7 @@ export default function Judges() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [draft, setDraft] = useState(blank());
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -88,10 +90,19 @@ export default function Judges() {
       full_name: j.full_name || '', bio: j.bio || '', detailed_bio: j.detailed_bio || '',
       category_bios: (j.category_bios && typeof j.category_bios === 'object') ? j.category_bios : {},
       expertise: Array.isArray(j.expertise) ? j.expertise : [],
-      phone: j.phone || '', whatsapp: j.whatsapp || '', email: j.email || '',
+      phone: j.phone || '', whatsapp: j.whatsapp || '', email: j.email || '', photo_url: j.photo_url || '',
     });
     setEditingId(j.id); setDrawerOpen(true);
   }
+  async function onPhotoPick(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    try { const r = await judgesApi.uploadPhoto(token, file); setDraft((d) => ({ ...d, photo_url: r.url })); }
+    catch (err) { setFlash(err.message); }
+    finally { setPhotoBusy(false); e.target.value = ''; }
+  }
+
   async function save() {
     if (!draft.full_name.trim()) { setFlash('Full name is required.'); return; }
     setSaving(true);
@@ -194,8 +205,15 @@ export default function Judges() {
                 {filteredJudges.map((j) => (
                   <tr key={j.id} className="align-top">
                     <td className="px-4 py-3">
-                      <div className="font-medium text-navy-800">{j.full_name}</div>
-                      {j.bio && <div className="text-xs text-slate-500 max-w-xs">{j.bio}</div>}
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100">
+                          {j.photo_url ? <img src={asset(j.photo_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-slate-300"><Gavel size={16} /></div>}
+                        </div>
+                        <div>
+                          <div className="font-medium text-navy-800">{j.full_name}</div>
+                          {j.bio && <div className="text-xs text-slate-500 max-w-xs">{j.bio}</div>}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -243,6 +261,18 @@ export default function Judges() {
           <Button variant="primary" icon={Save} loading={saving} onClick={save}>Save judge</Button>
         </>}>
         <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100">
+              {draft.photo_url ? <img src={asset(draft.photo_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-slate-300"><Gavel size={22} /></div>}
+            </div>
+            <div className="text-sm">
+              <label className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50 ${photoBusy ? 'opacity-60' : ''}`}>
+                {photoBusy ? 'Uploading…' : (draft.photo_url ? 'Change photo' : 'Add photo')}
+                <input type="file" accept="image/*" className="hidden" onChange={onPhotoPick} disabled={photoBusy} />
+              </label>
+              {draft.photo_url && <button type="button" onClick={() => setDraft((d) => ({ ...d, photo_url: '' }))} className="ml-2 text-xs text-slate-400 underline">remove</button>}
+            </div>
+          </div>
           <Input label="Full name" required value={draft.full_name} onChange={(e) => setDraft({ ...draft, full_name: e.target.value })} />
           <Textarea label="Brief bio" hint="Short blurb for public judge lists." value={draft.bio} onChange={(e) => setDraft({ ...draft, bio: e.target.value })} />
           <Textarea label="Detailed bio (MC introduction)" hint="Read aloud by the MCs to introduce the judge; the MC script pulls this for the 3 judges on an event." value={draft.detailed_bio} onChange={(e) => setDraft({ ...draft, detailed_bio: e.target.value })} />

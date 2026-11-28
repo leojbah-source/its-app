@@ -16,9 +16,12 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { logAudit } = require('../utils/audit');
 const { createOtp, revokeOtps, currentOtp } = require('../utils/otp');
 const { normalizePhone } = require('../utils/phone');
+const multer = require('multer');
+const { uploadDir } = require('../utils/uploads');
 const { sendWhatsApp } = require('../utils/notify');
 
 const router = express.Router();
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 router.use(authenticate);
 
 // Judging section is restricted to Chairman + SuperAdmin (separate access level).
@@ -38,7 +41,7 @@ router.get('/', requireRole(...staffRoles), async (req, res, next) => {
     const withContact = canSeeContact(req.user.role);
     const { rows } = await pool.query(
       `SELECT j.id, j.full_name, j.bio, j.detailed_bio, j.category_bios, j.expertise,
-              j.is_blacklisted, j.blacklist_reason, j.blacklist_date,
+              j.is_blacklisted, j.blacklist_reason, j.blacklist_date, j.photo_url,
               (j.phone IS NOT NULL OR j.whatsapp IS NOT NULL OR j.email IS NOT NULL) AS has_contact,
               j.otp_sent_at, (j.active_session IS NOT NULL) AS session_active,
               ${withContact ? 'j.phone, j.whatsapp, j.email,' : ''}
@@ -215,15 +218,28 @@ router.get('/:id/assignments', requireRole(...staffRoles), async (req, res, next
 });
 
 // ── POST /api/admin/judges — create (SuperAdmin/Chairman) ────────────────────
+// ── POST /api/admin/judges/photo — upload a judge photo (resized square-ish) ─
+router.post('/photo', requireRole(...manageRoles), photoUpload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const sharp = require('sharp');
+    const path = require('path');
+    const name = `judge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+    await sharp(req.file.buffer).rotate().resize(512, 512, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toFile(path.join(uploadDir, name));
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role, action: 'UPLOAD_JUDGE_PHOTO', entity: 'judges' });
+    res.json({ url: `/uploads/${name}` });
+  } catch (err) { next(err); }
+});
+
 router.post('/', requireRole(...manageRoles), async (req, res, next) => {
   try {
-    const { full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios } = req.body;
+    const { full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios, photo_url } = req.body;
     if (!full_name?.trim()) return res.status(400).json({ error: 'full_name is required' });
     const catBios = (category_bios && typeof category_bios === 'object') ? JSON.stringify(category_bios) : '{}';
     const { rows } = await pool.query(
-      `INSERT INTO judges (full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb) RETURNING *`,
-      [full_name.trim(), n(bio), n(detailed_bio), arr(expertise) || [], n(phone) && normalizePhone(phone), n(whatsapp), n(email), catBios]);
+      `INSERT INTO judges (full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios, photo_url)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9) RETURNING *`,
+      [full_name.trim(), n(bio), n(detailed_bio), arr(expertise) || [], n(phone) && normalizePhone(phone), n(whatsapp), n(email), catBios, n(photo_url)]);
     await logAudit({ actorId: req.user.id, actorRole: req.user.role,
       action: 'CREATE_JUDGE', entity: 'judges', entityId: rows[0].id });
     res.status(201).json(rows[0]);
@@ -233,7 +249,7 @@ router.post('/', requireRole(...manageRoles), async (req, res, next) => {
 // ── PUT /api/admin/judges/:id — update (SuperAdmin/Chairman) ─────────────────
 router.put('/:id', requireRole(...manageRoles), async (req, res, next) => {
   try {
-    const { full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios } = req.body;
+    const { full_name, bio, detailed_bio, expertise, phone, whatsapp, email, category_bios, photo_url } = req.body;
     const catBios = (category_bios && typeof category_bios === 'object') ? JSON.stringify(category_bios) : null;
     const { rows } = await pool.query(
       `UPDATE judges SET
@@ -245,9 +261,10 @@ router.put('/:id', requireRole(...manageRoles), async (req, res, next) => {
          whatsapp     = COALESCE($6, whatsapp),
          email        = COALESCE($7, email),
          category_bios = COALESCE($9::jsonb, category_bios),
+         photo_url    = COALESCE($10, photo_url),
          updated_at   = NOW()
        WHERE id = $8 RETURNING *`,
-      [n(full_name), n(bio), n(detailed_bio), arr(expertise), n(phone) && normalizePhone(phone), n(whatsapp), n(email), req.params.id, catBios]);
+      [n(full_name), n(bio), n(detailed_bio), arr(expertise), n(phone) && normalizePhone(phone), n(whatsapp), n(email), req.params.id, catBios, (photo_url ?? null)]);
     if (!rows[0]) return res.status(404).json({ error: 'Judge not found' });
     await logAudit({ actorId: req.user.id, actorRole: req.user.role,
       action: 'UPDATE_JUDGE', entity: 'judges', entityId: req.params.id });
