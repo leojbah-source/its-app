@@ -326,77 +326,83 @@ export default function Judges() {
   );
 }
 
-
 function PhotoCropper({ src, busy, onCancel, onConfirm }) {
+  const V = 300;                         // circular viewport size (px)
   const imgRef = useRef(null);
-  const [disp, setDisp] = useState({ w: 0, h: 0 });
-  const [box, setBox] = useState({ x: 0, y: 0, size: 0 });
+  const [nat, setNat] = useState({ w: 0, h: 0 });
+  const [base, setBase] = useState(1);   // scale that makes the shorter side = V at zoom 1
+  const [zoom, setZoom] = useState(1);
+  const [off, setOff] = useState({ x: 0, y: 0 }); // image top-left relative to viewport
   const drag = useRef(null);
-  const MAX = 360;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function clampOff(x, y, scale) {
+    const dw = nat.w * scale, dh = nat.h * scale;
+    return { x: clamp(x, V - dw, 0), y: clamp(y, V - dh, 0) };
+  }
   function onImgLoad(e) {
     const nw = e.target.naturalWidth, nh = e.target.naturalHeight;
-    const scale = Math.min(MAX / nw, MAX / nh, 1);
-    const w = Math.round(nw * scale), h = Math.round(nh * scale);
-    const size = Math.round(Math.min(w, h) * 0.9);
-    setDisp({ w, h });
-    setBox({ x: Math.round((w - size) / 2), y: Math.round((h - size) / 2), size });
+    const b = V / Math.min(nw, nh);
+    setNat({ w: nw, h: nh }); setBase(b); setZoom(1);
+    setOff({ x: (V - nw * b) / 2, y: (V - nh * b) / 2 });
+  }
+  function applyZoom(nz) {
+    const z = clamp(nz, 1, 6);
+    const old = base * zoom, ns = base * z;
+    const cx = (V / 2 - off.x) / old, cy = (V / 2 - off.y) / old;
+    setZoom(z);
+    setOff(clampOff(V / 2 - cx * ns, V / 2 - cy * ns, ns));
   }
   function startDrag(e) {
     e.preventDefault();
     const pt = 'touches' in e ? e.touches[0] : e;
-    drag.current = { px: pt.clientX, py: pt.clientY, bx: box.x, by: box.y };
+    drag.current = { px: pt.clientX, py: pt.clientY, ox: off.x, oy: off.y };
   }
   function moveDrag(e) {
     if (!drag.current) return;
     const pt = 'touches' in e ? e.touches[0] : e;
-    const dx = pt.clientX - drag.current.px, dy = pt.clientY - drag.current.py;
-    setBox((b) => ({ ...b, x: clamp(drag.current.bx + dx, 0, disp.w - b.size), y: clamp(drag.current.by + dy, 0, disp.h - b.size) }));
+    const scale = base * zoom;
+    setOff(clampOff(drag.current.ox + (pt.clientX - drag.current.px), drag.current.oy + (pt.clientY - drag.current.py), scale));
   }
   function endDrag() { drag.current = null; }
-  function onSize(e) {
-    const s = Number(e.target.value);
-    setBox((b) => {
-      const size = clamp(s, 40, Math.min(disp.w, disp.h));
-      return { size, x: clamp(b.x, 0, disp.w - size), y: clamp(b.y, 0, disp.h - size) };
-    });
-  }
+  function onWheel(e) { e.preventDefault(); applyZoom(zoom * (1 - e.deltaY * 0.0015)); }
+
   function confirm() {
     const img = imgRef.current;
-    if (!img || !box.size) return;
-    const s = img.naturalWidth / disp.w, out = 512;
+    if (!img || !nat.w) return;
+    const scale = base * zoom, out = 512;
+    const sSize = V / scale, sx = -off.x / scale, sy = -off.y / scale;
     const canvas = document.createElement('canvas');
     canvas.width = out; canvas.height = out;
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(img, box.x * s, box.y * s, box.size * s, box.size * s, 0, 0, out, out);
+    ctx.drawImage(img, sx, sy, sSize, sSize, 0, 0, out, out);
     canvas.toBlob((blob) => { if (blob) onConfirm(blob); }, 'image/jpeg', 0.9);
   }
+
+  const dw = nat.w * base * zoom, dh = nat.h * base * zoom;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onMouseMove={moveDrag} onMouseUp={endDrag} onMouseLeave={endDrag} onTouchMove={moveDrag} onTouchEnd={endDrag}>
       <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
         <h3 className="mb-1 text-base font-semibold text-navy-800">Crop photo</h3>
-        <p className="mb-3 text-xs text-slate-500">Drag the circle over the face and use the slider to resize. The selection becomes the judge's photo.</p>
+        <p className="mb-3 text-xs text-slate-500">Drag the photo to position the face in the circle, and zoom with the slider or mouse wheel.</p>
         <div className="flex justify-center">
-          <div className="relative select-none" style={{ width: disp.w || 'auto', height: disp.h || 'auto', touchAction: 'none' }}>
+          <div className="relative overflow-hidden rounded-full border-2 border-white bg-slate-900 shadow-inner"
+            style={{ width: V, height: V, touchAction: 'none', cursor: 'move' }}
+            onMouseDown={startDrag} onTouchStart={startDrag} onWheel={onWheel}>
             <img ref={imgRef} src={src} alt="" onLoad={onImgLoad} draggable={false}
-              style={{ width: disp.w || 'auto', height: disp.h || 'auto', display: 'block', maxWidth: '100%' }} />
-            {box.size > 0 && (
-              <div onMouseDown={startDrag} onTouchStart={startDrag}
-                className="absolute cursor-move rounded-full border-2 border-white"
-                style={{ left: box.x, top: box.y, width: box.size, height: box.size, boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)' }} />
-            )}
+              style={{ position: 'absolute', left: off.x, top: off.y, width: dw || 'auto', height: dh || 'auto', maxWidth: 'none', userSelect: 'none', pointerEvents: 'none' }} />
           </div>
         </div>
-        {disp.w > 0 && (
+        {nat.w > 0 && (
           <div className="mt-3 flex items-center gap-2">
-            <span className="text-xs text-slate-500">Size</span>
-            <input type="range" min={40} max={Math.min(disp.w, disp.h)} value={box.size} onChange={onSize} className="flex-1" />
+            <span className="text-xs text-slate-500">Zoom</span>
+            <input type="range" min={1} max={6} step={0.01} value={zoom} onChange={(e) => applyZoom(Number(e.target.value))} className="flex-1" />
           </div>
         )}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
-          <Button onClick={confirm} disabled={busy || !box.size}>{busy ? 'Uploading…' : 'Use photo'}</Button>
+          <Button onClick={confirm} disabled={busy || !nat.w}>{busy ? 'Uploading…' : 'Use photo'}</Button>
         </div>
       </div>
     </div>
