@@ -707,7 +707,7 @@ export const judgesApi = {
   rate: (token, judgeId, body) => request(`/api/admin/judges/performance/${judgeId}`, { method: 'POST', token, body }),
   uploadPhoto: (token, file) => {
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append('file', file, (file && file.name) || 'photo.jpg');
     return request('/api/admin/judges/photo', { method: 'POST', token, body: fd, isFormData: true });
   },
   full: (token, id) => request(`/api/admin/judges/${id}/full`, { token }),

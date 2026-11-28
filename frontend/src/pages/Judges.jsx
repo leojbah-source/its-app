@@ -3,7 +3,7 @@
 // expertise, blacklist (rule #10). Event assignment and briefing OTPs now live
 // on the Schedule page (event level), where 3 judges are picked per event from
 // those whose expertise matches the event's category.
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { RefreshCw, Plus, Gavel, Ban, ShieldCheck, Trash2, Save, ClipboardCheck, MailPlus, Gauge } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
@@ -60,6 +60,7 @@ export default function Judges() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [draft, setDraft] = useState(blank());
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [cropSrc, setCropSrc] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -94,13 +95,22 @@ export default function Judges() {
     });
     setEditingId(j.id); setDrawerOpen(true);
   }
-  async function onPhotoPick(e) {
+  function onPhotoPick(e) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCropSrc(reader.result);
+    reader.readAsDataURL(file);
+  }
+  async function uploadCropped(blob) {
     setPhotoBusy(true);
-    try { const r = await judgesApi.uploadPhoto(token, file); setDraft((d) => ({ ...d, photo_url: r.url })); }
-    catch (err) { setFlash(err.message); }
-    finally { setPhotoBusy(false); e.target.value = ''; }
+    try {
+      const r = await judgesApi.uploadPhoto(token, blob);
+      setDraft((d) => ({ ...d, photo_url: r.url }));
+      setCropSrc(null);
+    } catch (err) { setFlash(err.message); }
+    finally { setPhotoBusy(false); }
   }
 
   async function save() {
@@ -262,8 +272,8 @@ export default function Judges() {
         </>}>
         <div className="flex flex-col gap-4">
           <div className="flex items-center gap-3">
-            <div className="h-16 w-16 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100">
-              {draft.photo_url ? <img src={asset(draft.photo_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-slate-300"><Gavel size={22} /></div>}
+            <div className="h-28 w-28 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100">
+              {draft.photo_url ? <img src={asset(draft.photo_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-slate-300"><Gavel size={40} /></div>}
             </div>
             <div className="text-sm">
               <label className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50 ${photoBusy ? 'opacity-60' : ''}`}>
@@ -311,6 +321,84 @@ export default function Judges() {
         description="This permanently removes the judge. Judges with event assignments cannot be deleted — blacklist them instead."
         confirmLabel="Delete" variant="danger"
         onCancel={() => setDel(null)} onConfirm={doDelete} />
+      {cropSrc && <PhotoCropper src={cropSrc} busy={photoBusy} onCancel={() => setCropSrc(null)} onConfirm={uploadCropped} />}
     </AdminLayout>
+  );
+}
+
+
+function PhotoCropper({ src, busy, onCancel, onConfirm }) {
+  const imgRef = useRef(null);
+  const [disp, setDisp] = useState({ w: 0, h: 0 });
+  const [box, setBox] = useState({ x: 0, y: 0, size: 0 });
+  const drag = useRef(null);
+  const MAX = 360;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function onImgLoad(e) {
+    const nw = e.target.naturalWidth, nh = e.target.naturalHeight;
+    const scale = Math.min(MAX / nw, MAX / nh, 1);
+    const w = Math.round(nw * scale), h = Math.round(nh * scale);
+    const size = Math.round(Math.min(w, h) * 0.9);
+    setDisp({ w, h });
+    setBox({ x: Math.round((w - size) / 2), y: Math.round((h - size) / 2), size });
+  }
+  function startDrag(e) {
+    e.preventDefault();
+    const pt = 'touches' in e ? e.touches[0] : e;
+    drag.current = { px: pt.clientX, py: pt.clientY, bx: box.x, by: box.y };
+  }
+  function moveDrag(e) {
+    if (!drag.current) return;
+    const pt = 'touches' in e ? e.touches[0] : e;
+    const dx = pt.clientX - drag.current.px, dy = pt.clientY - drag.current.py;
+    setBox((b) => ({ ...b, x: clamp(drag.current.bx + dx, 0, disp.w - b.size), y: clamp(drag.current.by + dy, 0, disp.h - b.size) }));
+  }
+  function endDrag() { drag.current = null; }
+  function onSize(e) {
+    const s = Number(e.target.value);
+    setBox((b) => {
+      const size = clamp(s, 40, Math.min(disp.w, disp.h));
+      return { size, x: clamp(b.x, 0, disp.w - size), y: clamp(b.y, 0, disp.h - size) };
+    });
+  }
+  function confirm() {
+    const img = imgRef.current;
+    if (!img || !box.size) return;
+    const s = img.naturalWidth / disp.w, out = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = out; canvas.height = out;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, box.x * s, box.y * s, box.size * s, box.size * s, 0, 0, out, out);
+    canvas.toBlob((blob) => { if (blob) onConfirm(blob); }, 'image/jpeg', 0.9);
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onMouseMove={moveDrag} onMouseUp={endDrag} onMouseLeave={endDrag} onTouchMove={moveDrag} onTouchEnd={endDrag}>
+      <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
+        <h3 className="mb-1 text-base font-semibold text-navy-800">Crop photo</h3>
+        <p className="mb-3 text-xs text-slate-500">Drag the circle over the face and use the slider to resize. The selection becomes the judge's photo.</p>
+        <div className="flex justify-center">
+          <div className="relative select-none" style={{ width: disp.w || 'auto', height: disp.h || 'auto', touchAction: 'none' }}>
+            <img ref={imgRef} src={src} alt="" onLoad={onImgLoad} draggable={false}
+              style={{ width: disp.w || 'auto', height: disp.h || 'auto', display: 'block', maxWidth: '100%' }} />
+            {box.size > 0 && (
+              <div onMouseDown={startDrag} onTouchStart={startDrag}
+                className="absolute cursor-move rounded-full border-2 border-white"
+                style={{ left: box.x, top: box.y, width: box.size, height: box.size, boxShadow: '0 0 0 9999px rgba(0,0,0,0.45)' }} />
+            )}
+          </div>
+        </div>
+        {disp.w > 0 && (
+          <div className="mt-3 flex items-center gap-2">
+            <span className="text-xs text-slate-500">Size</span>
+            <input type="range" min={40} max={Math.min(disp.w, disp.h)} value={box.size} onChange={onSize} className="flex-1" />
+          </div>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button onClick={confirm} disabled={busy || !box.size}>{busy ? 'Uploading…' : 'Use photo'}</Button>
+        </div>
+      </div>
+    </div>
   );
 }
