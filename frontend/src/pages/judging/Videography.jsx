@@ -5,7 +5,7 @@
 // during the event appear without a manual reload. A CSV export gives the
 // videographer a prep sheet of everyone who opted, by date and event.
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Video, RefreshCw, Download, Check, Circle } from 'lucide-react';
+import { Video, RefreshCw, Download, Check, Circle, Lock, Unlock } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { Card, Badge } from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -19,7 +19,8 @@ const money = (v) => `BHD ${Number(v || 0).toFixed(3)}`;
 const REFRESH_MS = 5 * 60 * 1000; // 5 minutes
 
 export default function Videography() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const canRelease = ['SuperAdmin', 'Chairman'].includes(user?.role);
   const [schedule, setSchedule] = useState([]);
   const [date, setDate] = useState('');
   const [eventId, setEventId] = useState('');
@@ -27,6 +28,8 @@ export default function Videography() {
   const [rows, setRows] = useState([]);
   const [linkEdit, setLinkEdit] = useState({});
   const [linkBusy, setLinkBusy] = useState(null);
+  const [release, setRelease] = useState(null);
+  const [relBusy, setRelBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [flash, setFlash] = useState('');
@@ -140,6 +143,24 @@ export default function Videography() {
     } catch (err) { setFlash(err.message); }
   }
 
+  useEffect(() => {
+    if (!canRelease) return;
+    videoApi.releaseStatus(token).then(setRelease).catch(() => {});
+  }, [token, canRelease]);
+
+  async function toggleRelease() {
+    if (!release) return;
+    const next = !release.released;
+    if (next && !window.confirm('Release all performance videos to parents now?\n\nParents will be able to download their (and their team\'s) videos from their portal.')) return;
+    if (!next && !window.confirm('Hide videos from parents again?\n\nDownload links will stop working in parent portals until you release again. Saved links are kept.')) return;
+    setRelBusy(true);
+    try {
+      const r = await videoApi.setRelease(token, next);
+      setRelease((x) => ({ ...(x || {}), released: r.released, released_at: r.released_at }));
+    } catch (e) { setFlash(e.message); }
+    finally { setRelBusy(false); }
+  }
+
   return (
     <AdminLayout>
       <div className="mb-5">
@@ -151,6 +172,34 @@ export default function Videography() {
       </div>
 
       {flash && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{flash}</div>}
+
+      {canRelease && release && (
+        <Card className={`mb-4 border-l-4 ${release.released ? 'border-l-emerald-500' : 'border-l-amber-500'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              {release.released ? <Unlock size={20} className="mt-0.5 text-emerald-600" /> : <Lock size={20} className="mt-0.5 text-amber-600" />}
+              <div>
+                <div className="text-sm font-semibold text-navy-800">
+                  {release.released ? 'Videos are released to parents' : 'Videos are not yet released'}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {release.released
+                    ? <>Parents can download from their portals{release.released_at ? ` · released ${release.released_at}` : ''}.</>
+                    : <>Links saved by the videographer stay hidden until you release them.</>}
+                  {' '}<span className="text-slate-400">{release.with_link} link{release.with_link === 1 ? '' : 's'} saved{release.pending_link ? `, ${release.pending_link} still to come` : ''}.</span>
+                </div>
+              </div>
+            </div>
+            <Button
+              variant={release.released ? 'outline' : 'gold'}
+              icon={release.released ? Lock : Unlock}
+              loading={relBusy}
+              onClick={toggleRelease}>
+              {release.released ? 'Hide videos again' : 'Release videos to parents'}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       <Card className="mb-4">
         <div className="flex flex-wrap items-end gap-3">

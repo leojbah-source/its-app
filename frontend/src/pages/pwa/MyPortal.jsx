@@ -93,7 +93,7 @@ export default function MyPortal() {
               <ul className="divide-y divide-slate-100">
                 {videos.map((v, i) => (
                   <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                    <span className="text-sm font-medium text-slate-800">{v.event_name}{v.age_group ? <span className="block text-[11px] text-slate-400">{v.age_group}</span> : null}</span>
+                    <span className="text-sm font-medium text-slate-800">{v.event_name}{v.is_team && v.team_name ? <span className="block text-[11px] text-slate-500">Team: {v.team_name}</span> : (v.age_group ? <span className="block text-[11px] text-slate-400">{v.age_group}</span> : null)}</span>
                     <a href={v.video_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-navy-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-700"><Download size={13} /> Download</a>
                   </li>
                 ))}

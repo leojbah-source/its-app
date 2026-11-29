@@ -689,6 +689,10 @@ export const videoApi = {
   requestsCsv: (token, params = {}) => request(`/api/admin/video/requests${qs({ ...params, format: 'csv' })}`, { token }),
   setLink: (token, registration_id, url) =>
     request(`/api/admin/video/request/${registration_id}/link`, { method: 'PUT', token, body: { url } }),
+  // Chairman gate: release / hide all performance videos for parents.
+  releaseStatus: (token, yearId) => request(`/api/admin/video/release-status${qs({ year_id: yearId })}`, { token }),
+  setRelease: (token, released, yearId) =>
+    request('/api/admin/video/release', { method: 'PUT', token, body: { released, year_id: yearId } }),
   financeSummary: (token, yearId) => request(`/api/admin/video/finance-summary${qs({ year_id: yearId })}`, { token }),
   collectionsXlsx: async (token, yearId) => {
     const res = await fetch(`${API_BASE}/api/admin/video/collections-xlsx${qs({ year_id: yearId })}`, { headers: { Authorization: `Bearer ${token}` } });

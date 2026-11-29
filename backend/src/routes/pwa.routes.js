@@ -126,12 +126,17 @@ router.get('/my-results', async (req, res, next) => {
 router.get('/my-videos', async (req, res, next) => {
   try {
     const { rows } = await pool.query(
-      `SELECT e.event_name, ag.label AS age_group, vr.video_url
+      `SELECT e.event_name, ag.label AS age_group, vr.video_url,
+              (e.event_kind = 'team') AS is_team, t.team_name
          FROM video_requests vr
          JOIN registrations r ON r.id = vr.registration_id
          JOIN events e ON e.id = vr.event_id
+         JOIN year_config yc ON yc.id = vr.year_id AND yc.videos_released = TRUE
          LEFT JOIN age_groups ag ON ag.id = r.age_group_id
-        WHERE r.participant_id = $1 AND vr.video_url IS NOT NULL
+         LEFT JOIN teams t ON t.id = r.team_id
+        WHERE vr.video_url IS NOT NULL
+          AND ( r.participant_id = $1
+                OR r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $1) )
         ORDER BY e.event_name`,
       [req.user.participantId]);
     res.json(rows);

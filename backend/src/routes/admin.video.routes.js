@@ -18,6 +18,8 @@ const markRoles = ['SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'EventStaff
 const recordRoles = ['SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'Media'];
 // Who may view the opted-in lists (videographer + staff).
 const viewRoles = ['SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'Media', 'Accountant'];
+// Only the Chairman (and SuperAdmin) may release videos to parents.
+const releaseRoles = ['SuperAdmin', 'Chairman'];
 
 const METHODS = ['cash', 'benefitpay'];
 const toInt = (v) => (v === '' || v === undefined || v === null ? null : Number(v));
@@ -338,6 +340,54 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="video-collections-${label}.xlsx"`);
     res.send(Buffer.from(buf));
+  } catch (err) { next(err); }
+});
+
+// ── GET /api/admin/video/release-status ──────────────────────────────────────
+// Current release state for the active year (any video-staff can read it).
+router.get('/release-status', requireRole(...viewRoles), async (req, res, next) => {
+  try {
+    const yearId = toInt(req.query.year_id) || (await activeYearId());
+    if (!yearId) return res.json({ released: false, released_at: null, released_by_name: null, with_link: 0, pending_link: 0 });
+    const { rows } = await pool.query(
+      `SELECT yc.videos_released AS released,
+              to_char(yc.videos_released_at AT TIME ZONE 'Asia/Bahrain', 'YYYY-MM-DD HH24:MI') AS released_at,
+              u.full_name AS released_by_name
+         FROM year_config yc LEFT JOIN users u ON u.id = yc.videos_released_by
+        WHERE yc.id = $1`, [yearId]);
+    const { rows: cnt } = await pool.query(
+      `SELECT COUNT(*) FILTER (WHERE video_url IS NOT NULL)::int AS with_link,
+              COUNT(*) FILTER (WHERE video_url IS NULL)::int     AS pending_link
+         FROM video_requests WHERE year_id = $1`, [yearId]);
+    res.json({
+      released: !!rows[0]?.released,
+      released_at: rows[0]?.released_at || null,
+      released_by_name: rows[0]?.released_by_name || null,
+      with_link: cnt[0]?.with_link || 0,
+      pending_link: cnt[0]?.pending_link || 0,
+    });
+  } catch (err) { next(err); }
+});
+
+// ── PUT /api/admin/video/release — Chairman gate (body: { released }) ─────────
+// Flips the download gate for parents. Does NOT touch any saved link.
+router.put('/release', requireRole(...releaseRoles), async (req, res, next) => {
+  try {
+    const yearId = toInt(req.body.year_id) || (await activeYearId());
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const released = req.body.released !== false;
+    const { rows } = await pool.query(
+      `UPDATE year_config SET
+          videos_released    = $1::boolean,
+          videos_released_at = CASE WHEN $1::boolean THEN now() ELSE NULL END,
+          videos_released_by = CASE WHEN $1::boolean THEN $2::int ELSE NULL END
+        WHERE id = $3
+        RETURNING videos_released AS released,
+                  to_char(videos_released_at AT TIME ZONE 'Asia/Bahrain', 'YYYY-MM-DD HH24:MI') AS released_at`,
+      [released, req.user.id, yearId]);
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: released ? 'VIDEOS_RELEASED' : 'VIDEOS_UNRELEASED', entity: 'year_config', entityId: yearId, details: {} });
+    res.json({ ok: true, released: !!rows[0]?.released, released_at: rows[0]?.released_at || null });
   } catch (err) { next(err); }
 });
 
