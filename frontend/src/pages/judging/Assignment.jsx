@@ -6,7 +6,7 @@
 // are assigned per event. Chairman/SuperAdmin only.
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { pickDefaultDate } from '../../utils/dates';
-import { RefreshCw, UserPlus, KeyRound, Mic, Timer, Award, Search } from 'lucide-react';
+import { RefreshCw, UserPlus, KeyRound, Mic, Timer, Award, Search, X } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { Card, Badge } from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -389,19 +389,60 @@ export default function Assignment() {
 }
 
 function ByEvent({ rows, query, setQuery }) {
+  const [judgeQ, setJudgeQ] = useState('');
   const q = query.trim().toLowerCase();
-  const list = q
+  const jq = judgeQ.trim().toLowerCase();
+
+  // All judge names across the assignments, for the filter dropdown.
+  const judgeNames = useMemo(() => {
+    const set = new Set();
+    rows.forEach((ev) => ev.judges.forEach((j) => j.full_name && set.add(j.full_name)));
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [rows]);
+
+  let list = q
     ? rows.filter((ev) => `${ev.event_code} ${ev.event_name} ${ev.category_name || ''}`.toLowerCase().includes(q))
     : rows;
+  if (jq) list = list.filter((ev) => ev.judges.some((j) => (j.full_name || '').toLowerCase().includes(jq)));
+
+  // Summary for the chosen judge (across ALL events, not just the event-search subset).
+  const judgeStats = useMemo(() => {
+    if (!jq) return null;
+    const evs = rows.filter((ev) => ev.judges.some((j) => (j.full_name || '').toLowerCase().includes(jq)));
+    if (evs.length === 0) return null;
+    const came = evs.filter((ev) => ev.judges.some((j) => (j.full_name || '').toLowerCase().includes(jq) && j.came)).length;
+    const name = (evs[0].judges.find((j) => (j.full_name || '').toLowerCase().includes(jq)) || {}).full_name || judgeQ.trim();
+    return { name, total: evs.length, came };
+  }, [rows, jq, judgeQ]);
+
   return (
     <div className="p-4">
-      <div className="relative mb-3 max-w-sm">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search an event…"
-          className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-navy-400" />
+      <div className="mb-3 flex flex-wrap gap-2">
+        <div className="relative min-w-[200px] max-w-sm flex-1">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search an event…"
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-navy-400" />
+        </div>
+        <div className="relative min-w-[200px] max-w-sm flex-1">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={judgeQ} onChange={(e) => setJudgeQ(e.target.value)} list="byevent-judge-names" placeholder="Filter by judge…"
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm outline-none focus:border-navy-400" />
+          {judgeQ && (
+            <button type="button" onClick={() => setJudgeQ('')} title="Clear"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><X size={15} /></button>
+          )}
+          <datalist id="byevent-judge-names">{judgeNames.map((n) => <option key={n} value={n} />)}</datalist>
+        </div>
       </div>
+
+      {judgeStats && (
+        <div className="mb-3 rounded-lg border border-navy-100 bg-navy-50/60 px-3 py-2 text-xs text-navy-800">
+          <span className="font-semibold">{judgeStats.name}</span> is assigned to {judgeStats.total} event{judgeStats.total === 1 ? '' : 's'} — took part in {judgeStats.came} of them.
+        </div>
+      )}
+
       {rows.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">No judges assigned to any event yet.</p>
-        : list.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">No event matches “{query}”.</p>
+        : list.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">No event matches your filter.</p>
         : (
           <div className="divide-y divide-slate-100">
             {list.map((ev) => (
@@ -413,14 +454,17 @@ function ByEvent({ rows, query, setQuery }) {
                   <span className="ml-auto text-xs text-slate-500">{ev.came_count} of {ev.total_count} came</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {ev.judges.map((j) => (
+                  {ev.judges.map((j) => {
+                    const match = jq && (j.full_name || '').toLowerCase().includes(jq);
+                    return (
                     <span key={j.judge_id}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${j.came ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-500'}`}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${j.came ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-500'} ${jq && !match ? 'opacity-40' : ''} ${match ? 'ring-2 ring-navy-300' : ''}`}
                       title={j.came ? `Took part · groups ${j.age_groups || '—'}` : `Assigned, no activity recorded · groups ${j.age_groups || '—'}`}>
                       {j.came ? '✓' : '○'} {j.full_name}
                       {j.age_groups && <span className="text-[10px] opacity-70">({j.age_groups})</span>}
                     </span>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ))}
