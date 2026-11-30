@@ -422,9 +422,15 @@ export default function ParticipantDetail() {
   // Teacher names apply ONLY to dance (Natya) and music (Sangeet) events.
   const isDanceEv = (ev) => /natya|dance/i.test(ev?.category_name || '');
   const isMusicEv = (ev) => /sangeet|music|song/i.test(ev?.category_name || '');
-  const teacherEvents = activeEventIds
-    .map((eid) => events.find((e) => e.id === eid))
-    .filter((ev) => ev && (isDanceEv(ev) || isMusicEv(ev)));
+  // Build from the child's OWN registrations (each carries its category), not the
+  // age/gender-filtered catalog. "Common" events sit in a shared age-group bucket
+  // that differs from the child's group, so they are absent from the catalog and
+  // were silently dropped from the teacher-name list. Registrations always have
+  // them, so every song/dance event now appears.
+  const teacherEvents = (participant?.registrations || [])
+    .filter((r) => r.status !== 'withdrawn' && r.status !== 'swapped')
+    .filter((r) => isDanceEv(r) || isMusicEv(r))
+    .map((r) => ({ id: r.event_id, event_name: r.event_name, event_code: r.event_code, category_name: r.category_name }));
 
   return (
     <RegisterLayout

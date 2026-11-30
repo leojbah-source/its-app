@@ -878,11 +878,12 @@ router.get('/participant/:id', authenticate, async (req, res, next) => {
       `SELECT r.id, r.event_id, r.status, r.dance_teacher, r.music_teacher,
               r.registered_at,
               e.event_name, e.event_code, e.event_kind,
-              c.name AS category_name,
+              COALESCE(c.name, cr.name) AS category_name,
               ag.code AS age_group_code
        FROM registrations r
        JOIN events e ON e.id = r.event_id
-       LEFT JOIN categories c ON c.id = r.category_id
+       LEFT JOIN categories c  ON c.id  = e.category_id
+       LEFT JOIN categories cr ON cr.id = r.category_id
        LEFT JOIN age_groups ag ON ag.id = r.age_group_id
        WHERE r.participant_id = $1
        ORDER BY r.registered_at`,
