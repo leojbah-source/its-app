@@ -7,7 +7,7 @@
 // and a replacement can be recorded as an approved substitute. Judging is
 // identical to individual events — the chest number represents the team.
 import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
-import { Users, ChevronDown, ChevronRight, RefreshCw, Hash, UserPlus, Sparkles } from 'lucide-react';
+import { Users, ChevronDown, ChevronRight, RefreshCw, Hash, UserPlus, Sparkles, Clock, Shuffle, Trash2, Download, Lock } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -65,6 +65,7 @@ export default function TeamEventDay() {
   const { token, user } = useAuth();
   const canMark = MARK_ROLES.includes(user?.role);
   const canManual = MANUAL_ROLES.includes(user?.role);
+  const isChairSuper = ['SuperAdmin', 'Chairman'].includes(user?.role);
 
   const [schedule, setSchedule] = useState([]);
   const [date, setDate] = useState(today());
@@ -78,6 +79,8 @@ export default function TeamEventDay() {
   const [busy, setBusy] = useState(false);
   const [sub, setSub] = useState(null);
   const [draw, setDraw] = useState(null);
+  const [plan, setPlan] = useState(null);
+  const [groupId, setGroupId] = useState('');
 
   useEffect(() => { scheduleApi.list(token).then(setSchedule).catch(() => {}); }, [token]);
 
@@ -99,11 +102,17 @@ export default function TeamEventDay() {
   }, [schedule, date]);
 
   const loadTeams = useCallback(async () => {
-    if (!eventId) { setTeams([]); return; }
+    if (!eventId) { setTeams([]); setPlan(null); setGroupId(''); return; }
     setLoading(true); setFlash('');
     try {
       const r = await chestApi.teamRoster(token, eventId);
-      setTeams(r.teams || []); setSizeMin(r.size_min || 5); setLocked(!!r.locked);
+      const tms = r.teams || [];
+      setTeams(tms); setSizeMin(r.size_min || 5); setLocked(!!r.locked);
+      // Team events sit in one base age group; use it to drive the time-slot plan.
+      const ag = tms[0]?.age_group_id || '';
+      setGroupId(ag);
+      if (ag) { try { setPlan(await chestApi.slotPlan(token, eventId, ag)); } catch { setPlan(null); } }
+      else setPlan(null);
     } catch (err) { setFlash(err.message || 'Could not load teams'); }
     finally { setLoading(false); }
   }, [token, eventId]);
@@ -114,10 +123,13 @@ export default function TeamEventDay() {
   const presentCount = (t) => (t.members || []).filter((m) => m.attendance_status === 'present').length;
 
   async function markTeam(t, present) {
-    if (!canMark) return;
+    if (!canMark || !t) return;
     const status = present ? 'attended' : 'absent';
     setTeams((ts) => ts.map((x) => (x.team_id === t.team_id ? { ...x, status } : x)));
-    try { await chestApi.markAttendance(token, eventId, t.registration_id, present); }
+    try {
+      await chestApi.markAttendance(token, eventId, t.registration_id, present);
+      if (groupId) chestApi.slotPlan(token, eventId, groupId).then(setPlan).catch(() => {});
+    }
     catch (err) { setFlash(err.message || 'Could not update attendance'); loadTeams(); }
   }
   async function markMember(t, m, present) {
@@ -191,6 +203,10 @@ export default function TeamEventDay() {
     withChest: teams.filter((t) => t.chest_number != null).length,
   }), [teams]);
 
+  const teamByReg = useMemo(() => new Map(teams.map((t) => [t.registration_id, t])), [teams]);
+  const slotMode = !!(plan && plan.time_slot_mode && (plan.slots || []).length > 0);
+  const planHasPlaced = slotMode && (plan.slots || []).some((sl) => (sl.participants || []).length);
+
   const allMarked = teams.length > 0 && teams.every((t) => t.status === 'attended' || t.status === 'absent');
 
   // Alphabetical until chests are drawn; once drawn, show in chest-number order.
@@ -238,16 +254,25 @@ export default function TeamEventDay() {
             <span className="text-xs text-slate-400">Min squad: {sizeMin}</span>
             <div className="ml-auto flex items-center gap-2">
               <Button variant="ghost" size="sm" icon={RefreshCw} onClick={loadTeams}>Refresh</Button>
-              {canMark && !locked && <Button size="sm" icon={Hash} disabled={busy || !allMarked || stats.attended === 0} onClick={assignChests}>Assign chest numbers</Button>}
+              {canMark && !locked && !planHasPlaced && <Button size="sm" icon={Hash} disabled={busy || !allMarked || stats.attended === 0} onClick={assignChests}>Assign chest numbers</Button>}
               {canManual && !locked && stats.withChest > 0 && <Button variant="outline" size="sm" onClick={clearChests} disabled={busy}>Clear</Button>}
             </div>
           </div>
           {locked && <p className="mb-3 text-xs text-amber-600">Chest numbers are locked — judging has started.</p>}
           {!locked && !allMarked && teams.length > 0 && <p className="mb-3 text-xs text-amber-600">Mark every team Present or Absent (and ideally check each team's members) before drawing chest numbers.</p>}
 
+          {slotMode && !loading && teams.length > 0 && (
+            <TeamSlotPanel
+              plan={plan} token={token} eventId={eventId} groupId={groupId} locked={locked}
+              canMark={canMark} canManual={canManual} isChairSuper={isChairSuper}
+              teamByReg={teamByReg} open={open} toggleOpen={toggleOpen}
+              markTeam={markTeam} markMember={markMember} setSub={setSub}
+              busy={busy} onChanged={loadTeams} onAssigned={(items) => setDraw(items)} />
+          )}
+
           {loading ? <PageLoader /> : teams.length === 0 ? (
             <p className="text-sm text-slate-400">No teams registered for this event.</p>
-          ) : (
+          ) : slotMode ? null : (
             <div className="overflow-hidden rounded-lg border border-slate-200">
               <table className="w-full min-w-[760px] text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -388,5 +413,235 @@ export default function TeamEventDay() {
         </div>
       )}
     </AdminLayout>
+  );
+}
+
+
+// ── Team member sub-list (present/absent + substitute), used inside the slot panel.
+function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
+  return (
+    <>
+      <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
+        {(t.members || []).length === 0 && <li className="px-3 py-2 text-xs text-slate-400">No members recorded.</li>}
+        {(t.members || []).map((m) => (
+          <li key={m.participant_id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
+            <span className="font-medium text-slate-800">{m.full_name}</span>
+            {m.is_captain && <Badge tone="gold">Captain</Badge>}
+            {m.is_substitute && <Badge tone="navy">Sub</Badge>}
+            <span className="font-mono text-xs text-slate-400">{m.cpr_number}</span>
+            {m.attendance_status === 'present' && <Badge tone="success">Present</Badge>}
+            {m.attendance_status === 'absent' && <Badge tone="danger">Absent</Badge>}
+            <div className="ml-auto flex items-center gap-1">
+              {canMark && !locked && (
+                <>
+                  <button onClick={() => markMember(t, m, true)} disabled={busy} className="rounded border border-green-300 px-1.5 py-0.5 text-[11px] text-green-700 hover:bg-green-50 disabled:opacity-50">P</button>
+                  <button onClick={() => markMember(t, m, false)} disabled={busy} className="rounded border border-red-300 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50">A</button>
+                  {m.attendance_status === 'absent' && (
+                    <button onClick={() => setSub({ teamId: t.team_id, absentPid: m.participant_id, absentName: m.full_name, full_name: '', cpr_number: '', dob: '', gender: '', reason: '' })}
+                      className="ml-1 inline-flex items-center gap-1 rounded border border-navy-300 px-1.5 py-0.5 text-[11px] text-navy-700 hover:bg-navy-50">
+                      <UserPlus size={12} /> Replace
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {canMark && !locked && (
+        <button onClick={() => setSub({ teamId: t.team_id, absentPid: '', absentName: '', full_name: '', cpr_number: '', dob: '', gender: '', reason: '' })}
+          className="mt-2 inline-flex items-center gap-1 text-xs text-navy-700 hover:underline">
+          <UserPlus size={13} /> Add replacement member
+        </button>
+      )}
+    </>
+  );
+}
+
+// ── Time-slot panel for team events — mirrors the individual Event Day slot panel
+// (draw teams into slots, per-slot mark present/absent, per-slot chest draw with
+// continuous numbering and sequential unlock), while keeping each team expandable
+// for member attendance and substitutes.
+function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManual, isChairSuper, teamByReg, open, toggleOpen, markTeam, markMember, setSub, onChanged, onAssigned, busy }) {
+  const [slotBusy, setSlotBusy] = useState(null);
+  const [panelBusy, setPanelBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (!plan) return null;
+  const { slots = [], unallocated = [], total_entries = 0, total_capacity = 0, chests_assigned } = plan;
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+  const hasPlaced = slots.some((sl) => (sl.participants || []).length);
+
+  let prevAllDone = true;
+  const slotRows = slots.map((sl) => {
+    const ppl = [...(sl.participants || [])].sort(byName);
+    const unmarked = ppl.filter((p) => p.status === 'registered').length;
+    const presentUnassigned = ppl.filter((p) => p.status === 'attended' && p.chest_number == null).length;
+    const assignedCount = ppl.filter((p) => p.chest_number != null).length;
+    const done = unmarked === 0 && presentUnassigned === 0;
+    const unlocked = prevAllDone;
+    prevAllDone = prevAllDone && done;
+    return { sl, ppl, unmarked, presentUnassigned, assignedCount, unlocked };
+  });
+
+  async function draw() {
+    if (chests_assigned) { setErr('Chest numbers are already drawn — clear them first to re-draw slots.'); return; }
+    if (!window.confirm('Randomly draw teams into time-slots? This replaces any current slot placement.')) return;
+    setPanelBusy(true); setErr('');
+    try { await chestApi.allocateSlots(token, eventId, groupId); onChanged && onChanged(); }
+    catch (e) { setErr(e.message); } finally { setPanelBusy(false); }
+  }
+  async function clearSlots() {
+    if (!window.confirm('Remove the slot placement? Teams will then use regular combined chest numbering.')) return;
+    setPanelBusy(true); setErr('');
+    try { await chestApi.clearSlots(token, eventId, groupId); onChanged && onChanged(); }
+    catch (e) { setErr(e.message); } finally { setPanelBusy(false); }
+  }
+  async function moveTo(regId, targetSlotId) {
+    setErr('');
+    try { await chestApi.moveSlot(token, eventId, regId, targetSlotId); onChanged && onChanged(); }
+    catch (e) { setErr(e.message); }
+  }
+  async function assignSlot(sl) {
+    setSlotBusy(sl.id); setErr('');
+    try {
+      const assigned = await chestApi.assignSlot(token, eventId, groupId, sl.id);
+      const nameByReg = new Map((sl.participants || []).map((p) => [p.registration_id, p.name]));
+      const items = (assigned || []).map((a) => ({ chest: a.chest_number, name: nameByReg.get(a.registration_id) || `#${a.registration_id}` })).sort((a, b) => a.chest - b.chest);
+      if (items.length && onAssigned) onAssigned(items);
+      onChanged && onChanged();
+    } catch (e) { setErr(e.message); } finally { setSlotBusy(null); }
+  }
+  async function downloadXlsx() {
+    setErr('');
+    try {
+      const blob = await chestApi.slotPlanXlsx(token, eventId, groupId);
+      const url = URL.createObjectURL(blob); const a = document.createElement('a');
+      a.href = url; a.download = `team-slots-${plan.event_code || 'event'}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    } catch (e) { setErr(e.message); }
+  }
+
+  function TeamSlotRow({ p, sl }) {
+    const t = teamByReg.get(p.registration_id);
+    const isOpen = t && open.has(t.team_id);
+    const absent = p.status === 'absent';
+    const canEdit = canMark && !locked && !(sl && sl.judged);
+    const present = t ? (t.members || []).filter((m) => m.attendance_status === 'present').length : 0;
+    const total = t ? (t.members || []).length : 0;
+    return (
+      <li className="px-3 py-1.5">
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <button onClick={() => t && toggleOpen(t.team_id)} className="flex min-w-0 items-center gap-1 text-left">
+            {t ? (isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : null}
+            <span className={`truncate ${absent ? 'text-red-400 line-through' : 'text-slate-700'}`}>{p.name}</span>
+            {t && <span className="shrink-0 text-[11px] text-slate-400"><Users size={11} className="mb-0.5 inline" /> {present}/{total}</span>}
+          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {p.chest_number != null ? (
+              <span className="font-mono font-semibold text-navy-700">#{p.chest_number}</span>
+            ) : canEdit ? (
+              <>
+                {sl && slots.length > 1 && (
+                  <select value="" onChange={(e) => { if (e.target.value) moveTo(p.registration_id, Number(e.target.value)); }}
+                    title="Move this team to another slot"
+                    className="mr-0.5 rounded border border-slate-300 bg-white px-1 py-0.5 text-[10px] text-slate-500">
+                    <option value="">move…</option>
+                    {slots.filter((o) => o.id !== sl.id).map((o) => <option key={o.id} value={o.id}>→ {o.slot_label}</option>)}
+                  </select>
+                )}
+                <button onClick={() => markTeam(t, true)} title="Present"
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold ${p.status === 'attended' ? 'bg-navy-600 text-white' : 'border border-slate-300 text-slate-500 hover:bg-slate-100'}`}>P</button>
+                <button onClick={() => markTeam(t, false)} title="Absent"
+                  className={`rounded px-2 py-0.5 text-[11px] font-semibold ${absent ? 'bg-red-500 text-white' : 'border border-slate-300 text-slate-500 hover:bg-slate-100'}`}>A</button>
+              </>
+            ) : (
+              <span className="text-[11px] text-slate-400">{absent ? 'absent' : p.status === 'attended' ? 'present' : 'to mark'}</span>
+            )}
+          </div>
+        </div>
+        {isOpen && t && (
+          <div className="mt-2">
+            <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
+          </div>
+        )}
+      </li>
+    );
+  }
+
+  return (
+    <Card className="mb-4 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-navy-50/60 px-4 py-2">
+        <span className="flex items-center gap-2 text-sm font-semibold text-navy-800">
+          <Clock size={15} /> Time-slot plan
+          <span className="text-xs font-normal text-slate-500">{total_entries} teams · {total_capacity} places</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {canMark && !locked && (
+            <Button variant="outline" size="sm" icon={Shuffle} loading={panelBusy} onClick={draw} disabled={chests_assigned}
+              title={chests_assigned ? 'Clear chest numbers first to re-draw slots' : 'Randomly place teams into slots'}>
+              {hasPlaced ? 'Re-draw slots' : 'Draw slots'}
+            </Button>
+          )}
+          {canMark && !locked && hasPlaced && !chests_assigned && (
+            <Button variant="ghost" size="sm" icon={Trash2} onClick={clearSlots} title="Remove slot placement and number teams normally">Clear slots</Button>
+          )}
+          <Button variant="outline" size="sm" icon={Download} onClick={downloadXlsx}>Excel</Button>
+        </div>
+      </div>
+      {err && <p className="px-4 py-1.5 text-xs text-red-600">{err}</p>}
+      {slots.length === 0 ? (
+        <p className="px-4 py-4 text-xs text-slate-500">No time-slots configured. Add them in Events → this event → Slots.</p>
+      ) : (
+        <>
+          {canMark && !locked && (
+            <p className="px-4 pt-3 text-[11px] leading-snug text-slate-500">
+              {hasPlaced
+                ? <>At each slot's reporting time: mark the teams in that slot Present (P) or Absent (A), then press <span className="font-medium text-slate-600">Assign chests</span> for that slot. Slots open one at a time, in order; numbers run continuously and absent teams are skipped.</>
+                : <>Press <span className="font-medium text-slate-600">Draw slots</span> to randomly place these teams into the time-slots (filling each slot to its capacity). You can then mark attendance and draw chest numbers one slot at a time.</>}
+            </p>
+          )}
+          <div className="space-y-3 p-4">
+            {slotRows.map(({ sl, ppl, unmarked, presentUnassigned, assignedCount, unlocked }, i) => {
+              const prevLabel = i > 0 ? slots[i - 1].slot_label : null;
+              return (
+                <div key={sl.id} className="rounded-lg border border-slate-200">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-3 py-1.5">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-navy-700">
+                      {sl.slot_label}{sl.reporting_time ? ` · ${sl.reporting_time}` : ''}
+                      {!unlocked && !isChairSuper && <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-400"><Lock size={10} /> opens after {prevLabel}</span>}
+                    </span>
+                    {canMark && !locked && !sl.judged ? (
+                      <Button size="sm" variant={(unlocked || isChairSuper) && unmarked === 0 && presentUnassigned > 0 ? 'primary' : 'outline'} icon={Hash}
+                        loading={slotBusy === sl.id} disabled={(!unlocked && !isChairSuper) || unmarked > 0 || presentUnassigned === 0}
+                        onClick={() => assignSlot(sl)}
+                        title={(!unlocked && !isChairSuper) ? `Draw ${prevLabel} first` : unmarked > 0 ? `Mark present/absent for all ${unmarked} remaining team(s) in this slot first` : presentUnassigned === 0 ? 'Every present team in this slot already has a chest' : 'Draw chest numbers for the present teams in this slot'}>
+                        Assign chests
+                      </Button>
+                    ) : <span className="text-[10px] text-slate-400">{assignedCount}/{ppl.length} chested</span>}
+                  </div>
+                  {ppl.length === 0 ? <p className="px-3 py-2 text-[11px] text-slate-300">— empty —</p> : (
+                    <ul className="divide-y divide-slate-100">
+                      {ppl.map((p) => <TeamSlotRow key={p.registration_id} p={p} sl={sl} />)}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+            {unallocated.length > 0 && (
+              <div className={`rounded-lg border ${hasPlaced ? 'border-amber-200 bg-amber-50/40' : 'border-slate-200 bg-slate-50'}`}>
+                <div className={`border-b px-3 py-1.5 text-xs font-semibold ${hasPlaced ? 'border-amber-100 text-amber-700' : 'border-slate-100 text-slate-600'}`}>
+                  {hasPlaced
+                    ? `${unallocated.length} team(s) couldn't be placed — slots are full (${total_capacity} places for ${total_entries}). Add a slot or capacity, then re-draw.`
+                    : `Not drawn into slots yet — ${unallocated.length} team(s) waiting. Click 'Draw slots' to place them.`}
+                </div>
+                <ul className="divide-y divide-slate-100">
+                  {[...unallocated].sort(byName).map((p) => <TeamSlotRow key={p.registration_id} p={p} sl={null} />)}
+                </ul>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
