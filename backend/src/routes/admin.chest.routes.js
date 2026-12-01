@@ -163,7 +163,9 @@ router.get('/:event_id/team-roster', requireRole(...staffRoles), async (req, res
               sc.name AS school_name,
               ca.chest_number,
               (vr.id IS NOT NULL) AS video_wants,
-              vr.recorded AS video_recorded
+              vr.recorded AS video_recorded,
+              vr.payment_method AS video_method,
+              vr.amount AS video_amount
        FROM registrations r
        JOIN teams t ON t.id = r.team_id
        LEFT JOIN schools sc ON sc.id = t.school_id

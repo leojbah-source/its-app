@@ -7,13 +7,13 @@
 // and a replacement can be recorded as an approved substitute. Judging is
 // identical to individual events — the chest number represents the team.
 import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
-import { Users, ChevronDown, ChevronRight, RefreshCw, Hash, UserPlus, Sparkles, Clock, Shuffle, Trash2, Download, Lock } from 'lucide-react';
+import { Users, ChevronDown, ChevronRight, RefreshCw, Hash, UserPlus, Sparkles, Clock, Shuffle, Trash2, Download, Lock, Video, X } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { PageLoader } from '../components/ui/States';
 import { useAuth } from '../context/AuthContext';
-import { scheduleApi, chestApi } from '../api/client';
+import { scheduleApi, chestApi, videoApi } from '../api/client';
 
 const MARK_ROLES = ['SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'EventStaff'];
 const MANUAL_ROLES = ['SuperAdmin', 'Chairman'];
@@ -196,6 +196,33 @@ export default function TeamEventDay() {
     finally { setBusy(false); }
   }
 
+  // ── Team video opt-in (one paid video per team) ───────────────────────────
+  async function setVideo(t, method) {
+    if (!canMark || !t) return;
+    setTeams((ts) => ts.map((x) => (x.registration_id === t.registration_id ? { ...x, video_wants: true, video_method: method } : x)));
+    try {
+      const r = await videoApi.setRequest(token, eventId, t.registration_id, method);
+      setTeams((ts) => ts.map((x) => (x.registration_id === t.registration_id ? { ...x, video_wants: true, video_method: r.payment_method, video_amount: r.amount } : x)));
+    } catch (err) { setFlash(err.message); loadTeams(); }
+  }
+  async function removeVideo(t) {
+    if (!canMark || !t) return;
+    setTeams((ts) => ts.map((x) => (x.registration_id === t.registration_id ? { ...x, video_wants: false, video_method: null, video_amount: null, video_recorded: false } : x)));
+    try { await videoApi.remove(token, t.registration_id); }
+    catch (err) { setFlash(err.message); loadTeams(); }
+  }
+  async function saveVideoAmount(t, raw) {
+    const amt = Number(raw);
+    if (!Number.isFinite(amt) || amt < 0) { loadTeams(); return; }
+    try {
+      const r = await videoApi.setAmount(token, t.registration_id, Number(amt.toFixed(3)));
+      setTeams((ts) => ts.map((x) => (x.registration_id === t.registration_id ? { ...x, video_amount: r.amount } : x)));
+    } catch (err) { setFlash(err.message); loadTeams(); }
+  }
+  function videoAmountInput(t, val) {
+    setTeams((ts) => ts.map((x) => (x.registration_id === t.registration_id ? { ...x, video_amount: val } : x)));
+  }
+
   const stats = useMemo(() => ({
     total: teams.length,
     attended: teams.filter((t) => t.status === 'attended').length,
@@ -268,6 +295,7 @@ export default function TeamEventDay() {
               teamByReg={teamByReg} open={open} toggleOpen={toggleOpen}
               markTeam={markTeam} markMember={markMember} setSub={setSub}
               editChest={editChest} clearChests={clearChests}
+              setVideo={setVideo} removeVideo={removeVideo} saveVideoAmount={saveVideoAmount} videoAmountInput={videoAmountInput}
               busy={busy} onChanged={loadTeams} onAssigned={(items) => setDraw(items)} />
           )}
 
@@ -275,13 +303,14 @@ export default function TeamEventDay() {
             <p className="text-sm text-slate-400">No teams registered for this event.</p>
           ) : slotMode ? null : (
             <div className="overflow-hidden rounded-lg border border-slate-200">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[880px] text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-3 py-2 font-medium">Chest</th>
                     <th className="px-3 py-2 font-medium">Team</th>
                     <th className="px-3 py-2 font-medium">Present</th>
                     <th className="px-3 py-2 font-medium">Attendance</th>
+                    <th className="px-3 py-2 font-medium">Video</th>
                     <th className="px-3 py-2" />
                   </tr>
                 </thead>
@@ -310,6 +339,9 @@ export default function TeamEventDay() {
                           <td className="px-3 py-2">
                             {t.status === 'attended' ? <Badge tone="success">Present</Badge> : t.status === 'absent' ? <Badge tone="danger">Absent</Badge> : <Badge tone="slate">Not marked</Badge>}
                           </td>
+                          <td className="px-3 py-2">
+                            <VideoControl t={t} canMark={canMark} setVideo={setVideo} removeVideo={removeVideo} saveVideoAmount={saveVideoAmount} videoAmountInput={videoAmountInput} />
+                          </td>
                           <td className="px-3 py-2 text-right">
                             {canMark && !locked && (
                               <div className="inline-flex gap-1">
@@ -322,7 +354,7 @@ export default function TeamEventDay() {
                         {isOpen && (
                           <tr className="bg-slate-50/60">
                             <td />
-                            <td colSpan={4} className="px-3 py-2">
+                            <td colSpan={5} className="px-3 py-2">
                               <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
                             </td>
                           </tr>
@@ -432,18 +464,58 @@ function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
 // (draw teams into slots, per-slot mark present/absent, per-slot chest draw with
 // continuous numbering and sequential unlock), while keeping each team expandable
 // for member attendance and substitutes.
-function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManual, isChairSuper, teamByReg, open, toggleOpen, markTeam, markMember, setSub, editChest, clearChests, onChanged, onAssigned, busy }) {
+// ── Compact video opt-in control for a team (cash / BenefitPay + fee). Shown only
+// for a team marked present; mirrors the individual Event Day video column.
+function VideoControl({ t, canMark, setVideo, removeVideo, saveVideoAmount, videoAmountInput }) {
+  if (!t || t.status !== 'attended') return null;
+  if (!t.video_wants) {
+    return canMark
+      ? <Button size="sm" variant="outline" icon={Video} onClick={() => setVideo(t, 'cash')}>Video</Button>
+      : <span className="text-xs text-slate-300">—</span>;
+  }
+  return (
+    <div className="flex items-center gap-1.5">
+      {canMark ? (
+        <select value={t.video_method || 'cash'} onChange={(e) => setVideo(t, e.target.value)}
+          className="rounded border border-slate-300 px-1.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-navy-300">
+          <option value="cash">Cash</option>
+          <option value="benefitpay">BenefitPay</option>
+        </select>
+      ) : <Badge tone="navy">{t.video_method === 'benefitpay' ? 'BenefitPay' : 'Cash'}</Badge>}
+      {canMark ? (
+        <input type="number" min={0} step={0.5} value={t.video_amount ?? ''}
+          onChange={(e) => videoAmountInput(t, e.target.value)}
+          onBlur={(e) => saveVideoAmount(t, e.target.value)}
+          title="Video fee (BD) — change for a discount"
+          className="w-14 rounded border border-slate-300 px-1 py-1 text-xs text-right focus:outline-none focus:ring-1 focus:ring-navy-300" />
+      ) : <span className="text-xs text-slate-500">BD {Number(t.video_amount || 0).toFixed(3)}</span>}
+      {t.video_recorded && <Badge tone="success">recorded</Badge>}
+      {canMark && (
+        <button onClick={() => removeVideo(t)} className="text-slate-400 hover:text-red-500" title="Remove video request"><X size={14} /></button>
+      )}
+    </div>
+  );
+}
+
+function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManual, isChairSuper, teamByReg, open, toggleOpen, markTeam, markMember, setSub, editChest, clearChests, setVideo, removeVideo, saveVideoAmount, videoAmountInput, onChanged, onAssigned, busy }) {
   const [slotBusy, setSlotBusy] = useState(null);
   const [panelBusy, setPanelBusy] = useState(false);
   const [err, setErr] = useState('');
   if (!plan) return null;
   const { slots = [], unallocated = [], total_entries = 0, total_capacity = 0, chests_assigned } = plan;
   const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+  const byOrder = (a, b) => {
+    const ca = a.chest_number, cb = b.chest_number;
+    if (ca != null && cb != null) return ca - cb;
+    if (ca != null) return -1;
+    if (cb != null) return 1;
+    return byName(a, b);
+  };
   const hasPlaced = slots.some((sl) => (sl.participants || []).length);
 
   let prevAllDone = true;
   const slotRows = slots.map((sl) => {
-    const ppl = [...(sl.participants || [])].sort(byName);
+    const ppl = [...(sl.participants || [])].sort(byOrder);
     const unmarked = ppl.filter((p) => p.status === 'registered').length;
     const presentUnassigned = ppl.filter((p) => p.status === 'attended' && p.chest_number == null).length;
     const assignedCount = ppl.filter((p) => p.chest_number != null).length;
@@ -531,6 +603,12 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
             )}
           </div>
         </div>
+        {t && t.status === 'attended' && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5">
+            <span className="text-[11px] text-slate-400">Video:</span>
+            <VideoControl t={t} canMark={canMark} setVideo={setVideo} removeVideo={removeVideo} saveVideoAmount={saveVideoAmount} videoAmountInput={videoAmountInput} />
+          </div>
+        )}
         {isOpen && t && (
           <div className="mt-2">
             <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
