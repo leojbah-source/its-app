@@ -328,7 +328,10 @@ export default function TeamEventDay() {
                               {t.chest_number != null ? t.chest_number : '—'}
                             </button>
                           </td>
-                          <td className="px-3 py-2 font-medium text-slate-800">{t.team_name}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-slate-800">{t.team_name}</div>
+                            {t.captain_phone && <a href={`tel:${t.captain_phone}`} className="text-xs text-navy-600 hover:underline">☎ {t.captain_phone}</a>}
+                          </td>
                           <td className="px-3 py-2">
                             <button onClick={() => toggleOpen(t.team_id)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-navy-700 hover:bg-navy-50">
                               {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -577,6 +580,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
             {t ? (isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : null}
             <span className={`truncate ${absent ? 'text-red-400 line-through' : 'text-slate-700'}`}>{p.name}</span>
             {t && <span className="shrink-0 text-[11px] text-slate-400"><Users size={11} className="mb-0.5 inline" /> {present}/{total}</span>}
+            {t && t.captain_phone && <a href={`tel:${t.captain_phone}`} onClick={(e) => e.stopPropagation()} className="shrink-0 text-[11px] text-navy-600 hover:underline">☎ {t.captain_phone}</a>}
           </button>
           <div className="flex shrink-0 items-center gap-1">
             {p.chest_number != null ? (

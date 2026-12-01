@@ -159,7 +159,7 @@ router.get('/:event_id/team-roster', requireRole(...staffRoles), async (req, res
   try {
     const { rows: teams } = await pool.query(
       `SELECT r.id AS registration_id, r.status, r.age_group_id,
-              t.id AS team_id, t.team_name,
+              t.id AS team_id, t.team_name, t.captain_phone,
               sc.name AS school_name,
               ca.chest_number,
               (vr.id IS NOT NULL) AS video_wants,
