@@ -216,11 +216,13 @@ export default function Judges() {
                   <tr key={j.id} className="align-top">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100">
+                        <div onClick={() => canManage && openEdit(j)} className={`h-10 w-10 shrink-0 overflow-hidden rounded-full border border-slate-200 bg-slate-100 ${canManage ? 'cursor-pointer' : ''}`} title={canManage ? 'Edit judge' : ''}>
                           {j.photo_url ? <img src={asset(j.photo_url)} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-slate-300"><Gavel size={16} /></div>}
                         </div>
                         <div>
-                          <div className="font-medium text-navy-800">{j.full_name}</div>
+                          {canManage
+                            ? <button type="button" onClick={() => openEdit(j)} className="text-left font-medium text-navy-800 hover:text-navy-600 hover:underline" title="Edit judge">{j.full_name}</button>
+                            : <div className="font-medium text-navy-800">{j.full_name}</div>}
                           {j.bio && <div className="text-xs text-slate-500 max-w-xs">{j.bio}</div>}
                         </div>
                       </div>
