@@ -355,7 +355,7 @@ export default function TeamEventDay() {
                           <tr className="bg-slate-50/60">
                             <td />
                             <td colSpan={5} className="px-3 py-2">
-                              <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
+                              <TeamMembers t={t} canEdit={canMark && !locked} busy={busy} markMember={markMember} setSub={setSub} />
                             </td>
                           </tr>
                         )}
@@ -419,7 +419,7 @@ export default function TeamEventDay() {
 
 
 // ── Team member sub-list (present/absent + substitute), used inside the slot panel.
-function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
+function TeamMembers({ t, canEdit, busy, markMember, setSub }) {
   return (
     <>
       <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
@@ -434,7 +434,7 @@ function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
             {m.attendance_status === 'present' && <Badge tone="success">Present</Badge>}
             {m.attendance_status === 'absent' && <Badge tone="danger">Absent</Badge>}
             <div className="ml-auto flex items-center gap-1">
-              {canMark && !locked && (
+              {canEdit && (
                 <>
                   <button onClick={() => markMember(t, m, true)} disabled={busy} className="rounded border border-green-300 px-1.5 py-0.5 text-[11px] text-green-700 hover:bg-green-50 disabled:opacity-50">P</button>
                   <button onClick={() => markMember(t, m, false)} disabled={busy} className="rounded border border-red-300 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50">A</button>
@@ -450,7 +450,7 @@ function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
           </li>
         ))}
       </ul>
-      {canMark && !locked && (
+      {canEdit && (
         <button onClick={() => setSub({ teamId: t.team_id, absentPid: '', absentName: '', full_name: '', cpr_number: '', dob: '', gender: '', reason: '' })}
           className="mt-2 inline-flex items-center gap-1 text-xs text-navy-700 hover:underline">
           <UserPlus size={13} /> Add replacement member
@@ -611,7 +611,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
         )}
         {isOpen && t && (
           <div className="mt-2">
-            <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
+            <TeamMembers t={t} canEdit={canEdit} busy={busy} markMember={markMember} setSub={setSub} />
           </div>
         )}
       </li>
