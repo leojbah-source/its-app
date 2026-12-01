@@ -323,39 +323,7 @@ export default function TeamEventDay() {
                           <tr className="bg-slate-50/60">
                             <td />
                             <td colSpan={4} className="px-3 py-2">
-                              <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
-                                {(t.members || []).length === 0 && <li className="px-3 py-2 text-xs text-slate-400">No members recorded.</li>}
-                                {(t.members || []).map((m) => (
-                                  <li key={m.participant_id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
-                                    <span className="font-medium text-slate-800">{m.full_name}</span>
-                                    {m.is_captain && <Badge tone="gold">Captain</Badge>}
-                                    {m.is_substitute && <Badge tone="navy">Sub</Badge>}
-                                    <span className="font-mono text-xs text-slate-400">{m.cpr_number}</span>
-                                    {m.attendance_status === 'present' && <Badge tone="success">Present</Badge>}
-                                    {m.attendance_status === 'absent' && <Badge tone="danger">Absent</Badge>}
-                                    <div className="ml-auto flex items-center gap-1">
-                                      {canMark && !locked && (
-                                        <>
-                                          <button onClick={() => markMember(t, m, true)} disabled={busy} className="rounded border border-green-300 px-1.5 py-0.5 text-[11px] text-green-700 hover:bg-green-50 disabled:opacity-50">P</button>
-                                          <button onClick={() => markMember(t, m, false)} disabled={busy} className="rounded border border-red-300 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50">A</button>
-                                          {m.attendance_status === 'absent' && (
-                                            <button onClick={() => setSub({ teamId: t.team_id, absentPid: m.participant_id, absentName: m.full_name, full_name: '', cpr_number: '', dob: '', gender: '', reason: '' })}
-                                              className="ml-1 inline-flex items-center gap-1 rounded border border-navy-300 px-1.5 py-0.5 text-[11px] text-navy-700 hover:bg-navy-50">
-                                              <UserPlus size={12} /> Replace
-                                            </button>
-                                          )}
-                                        </>
-                                      )}
-                                    </div>
-                                  </li>
-                                ))}
-                              </ul>
-                              {canMark && !locked && (
-                                <button onClick={() => setSub({ teamId: t.team_id, absentPid: '', absentName: '', full_name: '', cpr_number: '', dob: '', gender: '', reason: '' })}
-                                  className="mt-2 inline-flex items-center gap-1 text-xs text-navy-700 hover:underline">
-                                  <UserPlus size={13} /> Add replacement member
-                                </button>
-                              )}
+                              <TeamMembers t={t} canMark={canMark} locked={locked} busy={busy} markMember={markMember} setSub={setSub} />
                             </td>
                           </tr>
                         )}
@@ -523,7 +491,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
     } catch (e) { setErr(e.message); }
   }
 
-  function TeamSlotRow({ p, sl }) {
+  function renderTeamRow(p, sl) {
     const t = teamByReg.get(p.registration_id);
     const isOpen = t && open.has(t.team_id);
     const absent = p.status === 'absent';
@@ -531,7 +499,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
     const present = t ? (t.members || []).filter((m) => m.attendance_status === 'present').length : 0;
     const total = t ? (t.members || []).length : 0;
     return (
-      <li className="px-3 py-1.5">
+      <li key={p.registration_id} className="px-3 py-1.5">
         <div className="flex items-center justify-between gap-2 text-sm">
           <button onClick={() => t && toggleOpen(t.team_id)} className="flex min-w-0 items-center gap-1 text-left">
             {t ? (isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />) : null}
@@ -628,7 +596,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
                   </div>
                   {ppl.length === 0 ? <p className="px-3 py-2 text-[11px] text-slate-300">— empty —</p> : (
                     <ul className="divide-y divide-slate-100">
-                      {ppl.map((p) => <TeamSlotRow key={p.registration_id} p={p} sl={sl} />)}
+                      {ppl.map((p) => renderTeamRow(p, sl))}
                     </ul>
                   )}
                 </div>
@@ -642,7 +610,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
                     : `Not drawn into slots yet — ${unallocated.length} team(s) waiting. Click 'Draw slots' to place them.`}
                 </div>
                 <ul className="divide-y divide-slate-100">
-                  {[...unallocated].sort(byName).map((p) => <TeamSlotRow key={p.registration_id} p={p} sl={null} />)}
+                  {[...unallocated].sort(byName).map((p) => renderTeamRow(p, null))}
                 </ul>
               </div>
             )}
