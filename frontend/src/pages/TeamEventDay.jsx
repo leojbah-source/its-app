@@ -255,7 +255,7 @@ export default function TeamEventDay() {
             <div className="ml-auto flex items-center gap-2">
               <Button variant="ghost" size="sm" icon={RefreshCw} onClick={loadTeams}>Refresh</Button>
               {canMark && !locked && !planHasPlaced && <Button size="sm" icon={Hash} disabled={busy || !allMarked || stats.attended === 0} onClick={assignChests}>Assign chest numbers</Button>}
-              {canManual && !locked && stats.withChest > 0 && <Button variant="outline" size="sm" onClick={clearChests} disabled={busy}>Clear</Button>}
+              {canManual && !locked && !slotMode && stats.withChest > 0 && <Button variant="outline" size="sm" onClick={clearChests} disabled={busy}>Clear</Button>}
             </div>
           </div>
           {locked && <p className="mb-3 text-xs text-amber-600">Chest numbers are locked — judging has started.</p>}
@@ -267,6 +267,7 @@ export default function TeamEventDay() {
               canMark={canMark} canManual={canManual} isChairSuper={isChairSuper}
               teamByReg={teamByReg} open={open} toggleOpen={toggleOpen}
               markTeam={markTeam} markMember={markMember} setSub={setSub}
+              editChest={editChest} clearChests={clearChests}
               busy={busy} onChanged={loadTeams} onAssigned={(items) => setDraw(items)} />
           )}
 
@@ -429,6 +430,7 @@ function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
             {m.is_captain && <Badge tone="gold">Captain</Badge>}
             {m.is_substitute && <Badge tone="navy">Sub</Badge>}
             <span className="font-mono text-xs text-slate-400">{m.cpr_number}</span>
+            {m.school_name && <span className="text-[11px] text-slate-500">{m.school_name}</span>}
             {m.attendance_status === 'present' && <Badge tone="success">Present</Badge>}
             {m.attendance_status === 'absent' && <Badge tone="danger">Absent</Badge>}
             <div className="ml-auto flex items-center gap-1">
@@ -462,7 +464,7 @@ function TeamMembers({ t, canMark, locked, busy, markMember, setSub }) {
 // (draw teams into slots, per-slot mark present/absent, per-slot chest draw with
 // continuous numbering and sequential unlock), while keeping each team expandable
 // for member attendance and substitutes.
-function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManual, isChairSuper, teamByReg, open, toggleOpen, markTeam, markMember, setSub, onChanged, onAssigned, busy }) {
+function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManual, isChairSuper, teamByReg, open, toggleOpen, markTeam, markMember, setSub, editChest, clearChests, onChanged, onAssigned, busy }) {
   const [slotBusy, setSlotBusy] = useState(null);
   const [panelBusy, setPanelBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -525,7 +527,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
     const t = teamByReg.get(p.registration_id);
     const isOpen = t && open.has(t.team_id);
     const absent = p.status === 'absent';
-    const canEdit = canMark && !locked && !(sl && sl.judged);
+    const canEdit = canMark && !(sl && sl.judged);
     const present = t ? (t.members || []).filter((m) => m.attendance_status === 'present').length : 0;
     const total = t ? (t.members || []).length : 0;
     return (
@@ -538,7 +540,9 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
           </button>
           <div className="flex shrink-0 items-center gap-1">
             {p.chest_number != null ? (
-              <span className="font-mono font-semibold text-navy-700">#{p.chest_number}</span>
+              canManual && !(sl && sl.judged) ? (
+                <button onClick={() => t && editChest(t)} title="Set / change chest number" className="font-mono font-semibold text-navy-700 hover:underline">#{p.chest_number}</button>
+              ) : <span className="font-mono font-semibold text-navy-700">#{p.chest_number}</span>
             ) : canEdit ? (
               <>
                 {sl && slots.length > 1 && (
@@ -585,6 +589,9 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
           {canMark && !locked && hasPlaced && !chests_assigned && (
             <Button variant="ghost" size="sm" icon={Trash2} onClick={clearSlots} title="Remove slot placement and number teams normally">Clear slots</Button>
           )}
+          {canManual && !locked && chests_assigned && (
+            <Button variant="outline" size="sm" icon={Trash2} onClick={clearChests} title="Clear all drawn chest numbers for this event (before judging starts)">Clear chest numbers</Button>
+          )}
           <Button variant="outline" size="sm" icon={Download} onClick={downloadXlsx}>Excel</Button>
         </div>
       </div>
@@ -610,7 +617,7 @@ function TeamSlotPanel({ plan, token, eventId, groupId, locked, canMark, canManu
                       {sl.slot_label}{sl.reporting_time ? ` · ${sl.reporting_time}` : ''}
                       {!unlocked && !isChairSuper && <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-400"><Lock size={10} /> opens after {prevLabel}</span>}
                     </span>
-                    {canMark && !locked && !sl.judged ? (
+                    {canMark && !sl.judged ? (
                       <Button size="sm" variant={(unlocked || isChairSuper) && unmarked === 0 && presentUnassigned > 0 ? 'primary' : 'outline'} icon={Hash}
                         loading={slotBusy === sl.id} disabled={(!unlocked && !isChairSuper) || unmarked > 0 || presentUnassigned === 0}
                         onClick={() => assignSlot(sl)}

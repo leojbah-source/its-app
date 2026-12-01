@@ -178,9 +178,10 @@ router.get('/:event_id/team-roster', requireRole(...staffRoles), async (req, res
       const teamIds = teams.map((t) => t.team_id);
       const { rows: members } = await pool.query(
         `SELECT tm.team_id, tm.id AS team_member_id, p.id AS participant_id,
-                p.full_name, p.cpr_number, p.gender,
+                p.full_name, p.cpr_number, p.gender, sch.name AS school_name,
                 tm.is_captain, tm.is_substitute, tm.attendance_confirmed, tm.attendance_status
          FROM team_members tm JOIN participants p ON p.id = tm.participant_id
+         LEFT JOIN schools sch ON sch.id = p.school_id
          WHERE tm.team_id = ANY($1::int[])
          ORDER BY tm.is_captain DESC, tm.is_substitute, p.full_name`,
         [teamIds]);
