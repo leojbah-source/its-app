@@ -830,24 +830,36 @@ router.get('/results/:event_id/:age_group_id/winners', requireRole(...posterRole
     const people = {};
     if (regIds.length) {
       const { rows } = await pool.query(
-        `SELECT r.id AS registration_id, p.id AS participant_id, p.full_name, p.photo_url, s.name AS school
-           FROM registrations r JOIN participants p ON p.id = r.participant_id
-           LEFT JOIN schools s ON s.id = p.school_id WHERE r.id = ANY($1)`, [regIds]);
+        `SELECT r.id AS registration_id,
+                p.id AS participant_id, p.full_name AS p_name, p.photo_url AS p_photo, ps.name AS p_school,
+                t.id AS team_id, t.team_name, t.poster_photo_url AS t_photo, tts.name AS t_school
+           FROM registrations r
+           LEFT JOIN participants p ON p.id = r.participant_id
+           LEFT JOIN schools ps ON ps.id = p.school_id
+           LEFT JOIN teams t ON t.id = r.team_id
+           LEFT JOIN schools tts ON tts.id = t.school_id
+          WHERE r.id = ANY($1)`, [regIds]);
       for (const x of rows) people[x.registration_id] = x;
     }
-    const winners = top.map((r) => ({
-      place: r.place, chest_number: r.chest_number, grade: r.grade,
-      participant_id: people[r.registration_id]?.participant_id || null,
-      name: people[r.registration_id]?.full_name || null,
-      photo_url: people[r.registration_id]?.photo_url || null,
-      school: people[r.registration_id]?.school || null,
-    }));
+    const winners = top.map((r) => {
+      const x = people[r.registration_id] || {};
+      return {
+        place: r.place, chest_number: r.chest_number, grade: r.grade,
+        registration_id: r.registration_id,
+        participant_id: x.participant_id || null,
+        team_id: x.team_id || null,
+        is_team: !!x.team_id,
+        name: x.p_name || x.team_name || null,
+        photo_url: x.p_photo || x.t_photo || null,
+        school: x.p_school || x.t_school || null,
+      };
+    });
 
     const { rows: yc } = await pool.query(
       `SELECT event_year_label, kca_logo_url, its_logo_url, sponsor_logo_url, sponsor_name
          FROM year_config WHERE is_active = TRUE LIMIT 1`);
     const { rows: ev } = await pool.query(
-      `SELECT e.event_name, e.event_code, e.gender_split, c.name AS category_name,
+      `SELECT e.event_name, e.event_code, e.event_kind, e.gender_split, c.name AS category_name,
               ag.code AS age_group_code, ag.label AS age_group_label,
               COALESCE(
                 (SELECT MIN(sc.event_date) FROM schedule sc
@@ -870,6 +882,19 @@ router.post('/results/winner-photo/:participant_id', requireRole(...posterRoles)
       `UPDATE participants SET photo_url = $1, updated_at = NOW() WHERE id = $2 RETURNING id`, [url, req.params.participant_id]);
     if (!rows[0]) return res.status(404).json({ error: 'Participant not found' });
     await logAudit({ actorId: req.user.id, actorRole: req.user.role, action: 'UPDATE_WINNER_PHOTO', entity: 'participants', entityId: req.params.participant_id });
+    res.json({ photo_url: url });
+  } catch (err) { next(err); }
+});
+
+// POST /results/winner-photo-team/:team_id — replace a TEAM winner's poster photo
+router.post('/results/winner-photo-team/:team_id', requireRole(...posterRoles), posterUpload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No image received (JPEG/PNG/WebP, max 8 MB)' });
+    const url = `/uploads/${req.file.filename}`;
+    const { rows } = await pool.query(
+      `UPDATE teams SET poster_photo_url = $1 WHERE id = $2 RETURNING id`, [url, req.params.team_id]);
+    if (!rows[0]) return res.status(404).json({ error: 'Team not found' });
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role, action: 'UPDATE_WINNER_PHOTO_TEAM', entity: 'teams', entityId: req.params.team_id });
     res.json({ photo_url: url });
   } catch (err) { next(err); }
 });

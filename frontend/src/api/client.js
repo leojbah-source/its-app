@@ -629,6 +629,10 @@ export const resultsApi = {
     const fd = new FormData(); fd.append('file', file);
     return request(`/api/admin/results/winner-photo/${participantId}`, { method: 'POST', token, body: fd, isFormData: true });
   },
+  winnerPhotoTeam: (token, teamId, file) => {
+    const fd = new FormData(); fd.append('file', file);
+    return request(`/api/admin/results/winner-photo-team/${teamId}`, { method: 'POST', token, body: fd, isFormData: true });
+  },
 };
 
 export const chestApi = {

@@ -72,14 +72,15 @@ function Medal({ place }) {
 
 const clampPct = (v) => Math.max(0, Math.min(100, v));
 const clampZoom = (v) => Math.max(1, Math.min(3, Math.round(v * 100) / 100));
+const winnerKey = (w) => w.participant_id || (w.team_id ? 't' + w.team_id : 'c' + (w.chest_number ?? 'x'));
 
-function WinnerCard({ w, big, onReplace, busyId }) {
+function WinnerCard({ w, big, wide, onReplace, busyId }) {
   const fileRef = useRef(null);
   const drag = useRef(null);
-  const [pos, setPos] = useState({ x: 50, y: 28 }); // bias upward so faces show
+  const [pos, setPos] = useState({ x: 50, y: wide ? 45 : 28 }); // portraits bias up; team group photos centre
   const [zoom, setZoom] = useState(1);
-  const frameW = big ? 220 : 180;
-  const frameH = big ? 270 : 220;
+  const frameW = wide ? (big ? 740 : 660) : (big ? 220 : 180);
+  const frameH = wide ? (big ? 340 : 260) : (big ? 270 : 220);
   const silhouette = (
     <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 64 }}>👤</div>
   );
@@ -111,17 +112,20 @@ function WinnerCard({ w, big, onReplace, busyId }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: frameW, marginBottom: big ? 36 : 0 }}>
       <div ref={frameRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}
-        style={{ width: frameW, height: frameH, borderRadius: '16px', overflow: 'hidden', background: '#e2e8f0', border: `4px solid ${accent}`, boxShadow: `0 6px 18px rgba(0,0,0,.4), 0 0 0 2px rgba(255,255,255,.35)`, cursor: w.photo_url ? 'move' : 'default', touchAction: 'none' }}>
+        style={{ position: 'relative', width: frameW, height: frameH, borderRadius: '16px', overflow: 'hidden', background: '#e2e8f0', border: `4px solid ${accent}`, boxShadow: `0 6px 18px rgba(0,0,0,.4), 0 0 0 2px rgba(255,255,255,.35)`, cursor: w.photo_url ? 'move' : 'default', touchAction: 'none' }}>
         {/* Photo as a background-image (not <img objectFit:cover>): html2canvas
             honours background-size:cover on download, so the saved image matches
             the screen instead of stretching/skewing the face. */}
         {w.photo_url ? (
           <div style={{ width: '100%', height: '100%', backgroundImage: `url("${asset(w.photo_url)}")`, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', backgroundPosition: `${pos.x}% ${pos.y}%`, transform: `scale(${zoom})`, transformOrigin: `${pos.x}% ${pos.y}%` }} />
         ) : silhouette}
+        {wide && (
+          <div style={{ position: 'absolute', left: 10, top: 4, filter: 'drop-shadow(0 2px 4px rgba(0,0,0,.5))' }}><Medal place={w.place} /></div>
+        )}
       </div>
       <div style={{ color: '#ffffff', fontWeight: 800, fontSize: big ? 25 : 21, textAlign: 'center', lineHeight: 1.12, marginTop: 11, letterSpacing: 0.3, textShadow: '0 2px 6px rgba(0,0,0,.5), 0 1px 1px rgba(0,0,0,.45)' }}>{w.name || `Chest ${w.chest_number}`}</div>
       {w.grade && <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1, marginTop: 7, fontSize: 12.5, fontWeight: 800, color: '#4a3600', background: 'linear-gradient(180deg,#ffe99a,#f3cf4e)', border: '1px solid rgba(255,255,255,.65)', borderRadius: 999, padding: '6px 15px', letterSpacing: 0.3, boxShadow: '0 2px 5px rgba(0,0,0,.28)' }}>Grade {w.grade}</div>}
-      <Medal place={w.place} />
+      {!wide && <Medal place={w.place} />}
       {onReplace && (
         <div className="noshot" style={{ marginTop: 6, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
           {w.photo_url && <div style={{ fontSize: 10, color: 'rgba(255,255,255,.85)' }}>Drag to position · scroll or +/− to zoom</div>}
@@ -134,7 +138,7 @@ function WinnerCard({ w, big, onReplace, busyId }) {
             )}
             <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onReplace(w, f); e.target.value = ''; }} />
             <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1 rounded-md bg-white/85 px-2 py-1 text-[11px] font-medium text-navy-700 hover:bg-white">
-              {busyId === w.participant_id ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />} Replace
+              {busyId === winnerKey(w) ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />} Replace
             </button>
             {w.photo_url && <button onClick={() => { setPos({ x: 50, y: 28 }); setZoom(1); }} className="rounded-md bg-white/85 px-2 py-1 text-[11px] font-medium text-navy-700 hover:bg-white">Reset</button>}
           </div>
@@ -170,10 +174,13 @@ export default function WinnersPoster() {
   }
 
   async function replacePhoto(w, file) {
-    if (!w.participant_id) return;
-    setBusyId(w.participant_id);
-    try { await resultsApi.winnerPhoto(token, w.participant_id, file); await load(); }
-    catch (e) { setError(e.message); }
+    if (!w.participant_id && !w.team_id) return;
+    setBusyId(winnerKey(w));
+    try {
+      if (w.team_id) await resultsApi.winnerPhotoTeam(token, w.team_id, file);
+      else await resultsApi.winnerPhoto(token, w.participant_id, file);
+      await load();
+    } catch (e) { setError(e.message); }
     finally { setBusyId(null); }
   }
 
@@ -234,6 +241,7 @@ export default function WinnersPoster() {
   const b = data.branding || {};
   const ev = data.event || {};
   const winners = data.winners || [];
+  const isTeam = data.event?.event_kind === 'team' || winners.some((w) => w.team_id);
   const byPlace = (p) => winners.find((w) => w.place === p);
   const first = byPlace(1), second = byPlace(2);
   // There is normally one 3rd place, but a rare Additional 3rd is a full
@@ -281,7 +289,13 @@ export default function WinnersPoster() {
             </div>
           </div>
 
-          {thirds.length >= 2 ? (
+          {isTeam ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, padding: '30px 24px 10px' }}>
+              {first && <WinnerCard w={first} big wide onReplace={replacePhoto} busyId={busyId} />}
+              {second && <WinnerCard w={second} wide onReplace={replacePhoto} busyId={busyId} />}
+              {thirds.map((w, i) => <WinnerCard key={winnerKey(w) || `t${i}`} w={w} wide onReplace={replacePhoto} busyId={busyId} />)}
+            </div>
+          ) : thirds.length >= 2 ? (
             <>
               {/* Two (or more) third places: podium on top (2nd · 1st), both
                   thirds together on their own row below. */}
