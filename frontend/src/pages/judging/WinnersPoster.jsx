@@ -111,6 +111,7 @@ function WinnerCard({ w, big, wide, onReplace, busyId }) {
   const accent = w.place === 1 ? '#e7c24a' : w.place === 2 ? '#c7ccd3' : w.place === 3 ? '#d79350' : 'rgba(255,255,255,.7)';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: frameW, marginBottom: big ? 36 : 0 }}>
+      {wide && <div style={{ alignSelf: 'flex-start', marginLeft: 4, marginBottom: 0 }}><Medal place={w.place} /></div>}
       <div ref={frameRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}
         style={{ position: 'relative', width: frameW, height: frameH, borderRadius: '16px', overflow: 'hidden', background: '#e2e8f0', border: `4px solid ${accent}`, boxShadow: `0 6px 18px rgba(0,0,0,.4), 0 0 0 2px rgba(255,255,255,.35)`, cursor: w.photo_url ? 'move' : 'default', touchAction: 'none' }}>
         {/* Photo as a background-image (not <img objectFit:cover>): html2canvas
@@ -119,9 +120,6 @@ function WinnerCard({ w, big, wide, onReplace, busyId }) {
         {w.photo_url ? (
           <div style={{ width: '100%', height: '100%', backgroundImage: `url("${asset(w.photo_url)}")`, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', backgroundPosition: `${pos.x}% ${pos.y}%`, transform: `scale(${zoom})`, transformOrigin: `${pos.x}% ${pos.y}%` }} />
         ) : silhouette}
-        {wide && (
-          <div style={{ position: 'absolute', left: 10, top: 4, filter: 'drop-shadow(0 2px 4px rgba(0,0,0,.5))' }}><Medal place={w.place} /></div>
-        )}
       </div>
       <div style={{ color: '#ffffff', fontWeight: 800, fontSize: big ? 25 : 21, textAlign: 'center', lineHeight: 1.12, marginTop: 11, letterSpacing: 0.3, textShadow: '0 2px 6px rgba(0,0,0,.5), 0 1px 1px rgba(0,0,0,.45)' }}>{w.name || `Chest ${w.chest_number}`}</div>
       {w.grade && <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1, marginTop: 7, fontSize: 12.5, fontWeight: 800, color: '#4a3600', background: 'linear-gradient(180deg,#ffe99a,#f3cf4e)', border: '1px solid rgba(255,255,255,.65)', borderRadius: 999, padding: '6px 15px', letterSpacing: 0.3, boxShadow: '0 2px 5px rgba(0,0,0,.28)' }}>Grade {w.grade}</div>}
