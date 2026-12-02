@@ -430,7 +430,7 @@ export default function Results() {
             </Card>
             <p className="mt-2 text-xs text-slate-500">
               Final rank = the resolved order: lowest sum of the {data.judges.length} judges' ranks, equal sums broken by C1 totals, then C2…, then tiebreaker marks — so a shared rank sum is not a tie once the criteria separate them. “Place” shows prize positions only. Grade is from average % (a separate measure, so neighbouring ranks can differ in grade). Divergence threshold ±{data.absolute_threshold} ranks.
-              {' '}Prizes: none below {data.no_prize_below} entries; 1st &amp; 2nd only below {data.min_entries_threshold}; full top&nbsp;3 at {data.min_entries_threshold}+.
+              {' '}Prizes: {data.is_team ? 'team events award 1st/2nd/3rd regardless of entry count (capped by the number of teams).' : <>none below {data.no_prize_below} entries; 1st &amp; 2nd only below {data.min_entries_threshold}; full top&nbsp;3 at {data.min_entries_threshold}+.</>}
             </p>
           </>
         )}

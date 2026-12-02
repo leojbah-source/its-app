@@ -67,6 +67,8 @@ async function computeGroup(eventId, ageGroupId, cfg) {
      FROM registrations r JOIN chest_assignments ca ON ca.registration_id = r.id
      WHERE r.event_id = $1 AND r.age_group_id = $2 AND r.status = 'attended'
      ORDER BY ca.chest_number`, [eventId, ageGroupId]);
+  const { rows: evKindRows } = await pool.query(`SELECT event_kind FROM events WHERE id = $1`, [eventId]);
+  const isTeamEvent = evKindRows[0]?.event_kind === 'team';
   const { rows: judges } = await pool.query(
     `SELECT ja.id AS assignment_id, ja.judge_id, j.full_name,
             (ja.scoring_done_at IS NOT NULL) AS done,
@@ -224,7 +226,9 @@ async function computeGroup(eventId, ageGroupId, cfg) {
   const noPrizeBelow = Number(cfg.no_prize_below) || 0;
   const minEntriesFull = Number(cfg.min_entries_threshold) || 0;
   const n = activeParticipants.length;
-  const prizeCap = n < noPrizeBelow ? 0 : (minEntriesFull && n < minEntriesFull ? 2 : 3);
+  // Team events award 1st/2nd/3rd regardless of how few teams entered (capped by
+  // the number of teams); individual events keep the two-tier entry thresholds.
+  const prizeCap = isTeamEvent ? 3 : (n < noPrizeBelow ? 0 : (minEntriesFull && n < minEntriesFull ? 2 : 3));
   const maxPlaces = Math.min(prizeCap, n);
 
   // Unresolved EXACT ties: identical rankSum AND identical criteria totals AND equal
@@ -267,7 +271,7 @@ async function computeGroup(eventId, ageGroupId, cfg) {
     judge_meta: judges.map((j) => ({ judge_id: j.judge_id, name: j.full_name, agreed: !!j.agreed })),
     criteria, participant_count: participants.length,
     complete, divergence_threshold_pct: Number(cfg.divergence_threshold_pct), absolute_threshold: absThresh,
-    prize_cap: prizeCap, no_prize_below: noPrizeBelow, min_entries_threshold: minEntriesFull,
+    prize_cap: prizeCap, no_prize_below: noPrizeBelow, min_entries_threshold: minEntriesFull, is_team: isTeamEvent,
     tiebreak_needed: ordered.some((r) => r.needsTiebreak),
     judges_total: judges.length,
     judges_done: judges.filter((j) => j.done).length,
