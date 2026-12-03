@@ -808,6 +808,25 @@ router.post('/results/:event_id/:age_group_id/publish', requireRole(...publishRo
   } catch (err) { next(err); }
 });
 
+// ── POST /api/admin/results/:event_id/:age_group_id/unpublish ────────────────
+// Reverse a publish (Chairman/SuperAdmin) so extra prizes or corrections can be
+// made, then re-published. Removes the group from parents' portals until it is
+// published again; results stay finalised, so only Publish is needed afterwards.
+router.post('/results/:event_id/:age_group_id/unpublish', requireRole(...publishRoles), async (req, res, next) => {
+  try {
+    const eventId = Number(req.params.event_id), ag = Number(req.params.age_group_id);
+    const { rows } = await pool.query(
+      `UPDATE event_results er SET is_published = FALSE, published_by = NULL, published_at = NULL, updated_at = NOW()
+         FROM registrations r
+        WHERE er.registration_id = r.id AND r.event_id = $1 AND r.age_group_id = $2 AND er.is_published = TRUE
+        RETURNING er.id`, [eventId, ag]);
+    if (!rows.length) return res.status(409).json({ error: 'This group is not published.' });
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: 'UNPUBLISH_RESULTS', entity: 'events', entityId: eventId, details: { age_group_id: ag, rows: rows.length } });
+    res.json({ unpublished: rows.length });
+  } catch (err) { next(err); }
+});
+
 // ── GET /results/:event_id/:age_group_id/sheet — official printable sheet ─────
 // Full ranked list (name + chest), grades, points, extra prizes, judges &
 // branding for the signed result sheet (rule #13 Stage-1 print). This is the

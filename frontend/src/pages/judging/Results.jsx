@@ -6,7 +6,7 @@
 // and the judges' 1–10 marks are keyed in to separate the tied chests.
 import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Calculator, CheckCircle2, Send, AlertTriangle, Scale, X, Printer, Trophy, Download, Eye } from 'lucide-react';
+import { RefreshCw, Calculator, CheckCircle2, Send, AlertTriangle, Scale, X, Printer, Trophy, Download, Eye, Undo2 } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { Card, Badge } from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -217,6 +217,16 @@ export default function Results() {
   }
   const sel = 'rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-300';
 
+  async function unpublish() {
+    if (!window.confirm('Unpublish this result?\n\nIt will be removed from parents\' portals until you publish again. Use this to add an extra prize or correct a published result. The results stay finalised, so you only need to Publish afterwards.')) return;
+    setBusy(true); setFlash('');
+    try {
+      await resultsApi.unpublish(token, eventId, groupId);
+      setFlash('Result unpublished — add the extra prize, then Publish again.');
+      loadResults(); loadGroups(); loadPending();
+    } catch (e) { setFlash(e.message); } finally { setBusy(false); }
+  }
+
   function jumpToPending(row) {
     setDate('');
     setEventId(String(row.event_id));
@@ -331,6 +341,7 @@ export default function Results() {
               {!state.published && <Button variant="outline" icon={Calculator} loading={busy} onClick={() => act('compute')}>Compute &amp; save</Button>}
               {(!state.finalised || state.stale_finalise) && <Button variant="primary" icon={CheckCircle2} loading={busy} disabled={!data.complete || unreviewedDiv > 0 || data.tiebreak_needed || (data.judges_total > 0 && !data.all_done)} onClick={() => act('finalise')}>{state.finalised ? 'Finalise again' : 'Finalise'}</Button>}
               {(state.finalised || state.published) && <Button variant="outline" icon={Trophy} onClick={() => window.open(`/admin/judging/winners/${eventId}/${groupId}`, '_blank')}>{state.published ? 'Winners poster' : 'Preview winners poster'}</Button>}
+              {isChairman && state.published && <Button variant="outline" icon={Undo2} loading={busy} onClick={unpublish}>Unpublish</Button>}
               {state.finalised && !state.published && <Button variant="gold" icon={Send} loading={busy} onClick={() => act('publish')}>Publish</Button>}
             </div>
 

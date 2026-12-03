@@ -610,6 +610,7 @@ export const resultsApi = {
   reviewDivergence: (token, eventId, ag, registration_id, note) => request(`/api/admin/results/${eventId}/${ag}/divergence`, { method: 'POST', token, body: { registration_id, note } }),
   finalise: (token, eventId, ag) => request(`/api/admin/results/${eventId}/${ag}/finalise`, { method: 'POST', token, body: {} }),
   publish: (token, eventId, ag) => request(`/api/admin/results/${eventId}/${ag}/publish`, { method: 'POST', token, body: {} }),
+  unpublish: (token, eventId, ag) => request(`/api/admin/results/${eventId}/${ag}/unpublish`, { method: 'POST', token, body: {} }),
   backfillRanks: (token) => request('/api/admin/results/backfill-ranks', { method: 'POST', token, body: {} }),
   overrideGrade: (token, eventId, registrationId, body) =>
     request(`/api/admin/results/${eventId}/${registrationId}/grade-override`, { method: 'POST', token, body }),
