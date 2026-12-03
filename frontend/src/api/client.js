@@ -604,6 +604,7 @@ export const usersApi = {
 
 export const resultsApi = {
   groups: (token, eventId) => request(`/api/admin/results/${eventId}/groups`, { token }),
+  pendingPublish: (token) => request('/api/admin/results/pending-publish', { token }),
   get: (token, eventId, ag) => request(`/api/admin/results/${eventId}/${ag}`, { token }),
   compute: (token, eventId, ag) => request(`/api/admin/results/${eventId}/${ag}/compute`, { method: 'POST', token, body: {} }),
   reviewDivergence: (token, eventId, ag, registration_id, note) => request(`/api/admin/results/${eventId}/${ag}/divergence`, { method: 'POST', token, body: { registration_id, note } }),

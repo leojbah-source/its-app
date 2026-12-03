@@ -39,6 +39,10 @@ export default function Results() {
   const [flash, setFlash] = useState('');
   const [busy, setBusy] = useState(false);
   const [tbOpen, setTbOpen] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [showPending, setShowPending] = useState(false);
+  const loadPending = useCallback(() => { resultsApi.pendingPublish(token).then(setPending).catch(() => {}); }, [token]);
+  useEffect(() => { loadPending(); }, [loadPending]);
 
   useEffect(() => { scheduleApi.list(token).then(setSchedule).catch(() => {}); }, [token]);
   const dates = useMemo(() => [...new Set(schedule.map((r) => String(r.event_date).slice(0, 10)))].sort(), [schedule]);
@@ -135,7 +139,7 @@ export default function Results() {
       if (kind === 'compute') { await resultsApi.compute(token, eventId, groupId); setFlash('Results computed & saved.'); }
       if (kind === 'finalise') { await resultsApi.finalise(token, eventId, groupId); setFlash('Results finalised — ready to print for signatures.'); }
       if (kind === 'publish') { await resultsApi.publish(token, eventId, groupId); setFlash('Results published.'); }
-      loadResults(); loadGroups();
+      loadResults(); loadGroups(); loadPending();
     } catch (e) { setFlash(e.message); }
     finally { setBusy(false); }
   }
@@ -213,6 +217,14 @@ export default function Results() {
   }
   const sel = 'rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-300';
 
+  function jumpToPending(row) {
+    setDate('');
+    setEventId(String(row.event_id));
+    setGroupId(String(row.age_group_id));
+    setShowPending(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   return (
     <AdminLayout title="Results" subtitle="Compute placements (rank aggregation), review, finalise, then publish. Chairman/SuperAdmin only."
       actions={<div className="flex items-center gap-2">
@@ -251,6 +263,52 @@ export default function Results() {
           )}
         </div>
       </Card>
+
+      {pending && pending.total > 0 && (
+        <Card className="mb-4 border-l-4 border-l-amber-400">
+          <button onClick={() => setShowPending((v) => !v)} className="flex w-full items-center justify-between gap-2 text-left">
+            <span className="text-sm font-semibold text-navy-800">
+              {pending.total} contest{pending.total === 1 ? '' : 's'} conducted but not published
+            </span>
+            <span className="flex items-center gap-1.5 text-[11px]">
+              {pending.counts.finalised > 0 && <Badge tone="gold">{pending.counts.finalised} finalised — ready</Badge>}
+              {pending.counts.scored > 0 && <Badge tone="navy">{pending.counts.scored} computed</Badge>}
+              {pending.counts.partial > 0 && <Badge tone="slate">{pending.counts.partial} partial</Badge>}
+              {pending.counts.awaiting > 0 && <Badge tone="slate">{pending.counts.awaiting} awaiting scoring</Badge>}
+              <span className="ml-1 text-navy-600 underline">{showPending ? 'hide' : 'show'}</span>
+            </span>
+          </button>
+          {showPending && (
+            <div className="mt-3 max-h-96 overflow-auto rounded-lg border border-slate-200">
+              <table className="min-w-full text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-left text-[10px] uppercase tracking-wide text-slate-500">
+                  <tr><th className="px-2 py-1.5">Event</th><th className="px-2 py-1.5">Group</th><th className="px-2 py-1.5">Date</th><th className="px-2 py-1.5 text-right">Done/Att.</th><th className="px-2 py-1.5">Status</th><th className="px-2 py-1.5" /></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {[...pending.pending].sort((a, b) => {
+                    const ord = { finalised: 0, scored: 1, partial: 2, awaiting: 3 };
+                    return (ord[a.state] - ord[b.state]) || String(a.event_code).localeCompare(String(b.event_code));
+                  }).map((p, i) => (
+                    <tr key={i} className="hover:bg-amber-50/40">
+                      <td className="px-2 py-1.5"><span className="font-mono text-[10px] text-navy-600">{p.event_code}</span> {p.event_name}{p.event_kind === 'team' ? <span className="ml-1 text-[10px] text-slate-400">(team)</span> : null}</td>
+                      <td className="px-2 py-1.5 text-slate-500">{p.age_group_code}</td>
+                      <td className="px-2 py-1.5 text-slate-400">{p.event_date || '—'}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{p.with_result}/{p.attended}</td>
+                      <td className="px-2 py-1.5">
+                        {p.state === 'finalised' ? <Badge tone="gold">finalised — ready to publish</Badge>
+                          : p.state === 'scored' ? <Badge tone="navy">computed, not finalised</Badge>
+                          : p.state === 'partial' ? <Badge tone="slate">partly scored</Badge>
+                          : <Badge tone="slate">awaiting scoring</Badge>}
+                      </td>
+                      <td className="px-2 py-1.5 text-right"><button onClick={() => jumpToPending(p)} className="rounded-md border border-navy-300 px-2 py-0.5 text-[11px] font-medium text-navy-700 hover:bg-navy-50">Open</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
 
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
 

@@ -357,6 +357,53 @@ async function finaliseIsStale(eventId, ageGroupId) {
 }
 
 // ── GET /api/admin/results/:event_id/groups — groups + result state ──────────
+// ── GET /api/admin/results/pending-publish — contests conducted but not published
+// Every (event x age group) with attended entries that isn't fully published yet,
+// classified: finalised (ready to publish), scored (computed, not finalised),
+// partial (some results), awaiting (attended but not scored).
+router.get('/results/pending-publish', requireRole(...mediaRoles), async (req, res, next) => {
+  try {
+    const cfg = await activeCfg();
+    if (!cfg) return res.json({ pending: [] });
+    const { rows } = await pool.query(
+      `SELECT e.id AS event_id, ag.id AS age_group_id,
+              e.event_code, e.event_name, e.event_kind,
+              c.name AS category_name, c.sort_order AS cat_sort,
+              ag.code AS age_group_code, ag.label AS age_group_label, ag.sort_order AS ag_sort,
+              COUNT(*) FILTER (WHERE r.status = 'attended')::int AS attended,
+              COUNT(er.registration_id) FILTER (WHERE r.status = 'attended')::int AS with_result,
+              COUNT(*) FILTER (WHERE r.status = 'attended' AND er.is_finalised)::int AS finalised,
+              COUNT(*) FILTER (WHERE r.status = 'attended' AND er.is_published)::int AS published,
+              to_char((SELECT MIN(s.event_date) FROM schedule s WHERE s.event_id = e.id), 'YYYY-MM-DD') AS event_date
+         FROM registrations r
+         JOIN events e ON e.id = r.event_id
+         LEFT JOIN categories c ON c.id = e.category_id
+         LEFT JOIN age_groups ag ON ag.id = r.age_group_id
+         LEFT JOIN event_results er ON er.registration_id = r.id
+        WHERE r.year_id = $1 AND e.is_cancelled = FALSE
+        GROUP BY e.id, ag.id, e.event_code, e.event_name, e.event_kind, c.name, c.sort_order, ag.code, ag.label, ag.sort_order
+       HAVING COUNT(*) FILTER (WHERE r.status = 'attended') > 0
+        ORDER BY cat_sort NULLS LAST, e.event_code, ag_sort NULLS LAST`, [cfg.id]);
+    const pending = rows
+      .filter((r) => !(r.attended > 0 && r.published === r.attended))   // not fully published
+      .map((r) => {
+        const allFinal = r.attended > 0 && r.finalised === r.attended;
+        const allScored = r.with_result > 0 && r.with_result === r.attended;
+        const state = allFinal ? 'finalised' : allScored ? 'scored' : r.with_result > 0 ? 'partial' : 'awaiting';
+        return {
+          event_id: r.event_id, age_group_id: r.age_group_id,
+          event_code: r.event_code, event_name: r.event_name, event_kind: r.event_kind,
+          category_name: r.category_name, age_group_code: r.age_group_code, age_group_label: r.age_group_label,
+          attended: r.attended, with_result: r.with_result, finalised: r.finalised, published: r.published,
+          event_date: r.event_date, state,
+        };
+      });
+    const counts = { finalised: 0, scored: 0, partial: 0, awaiting: 0 };
+    pending.forEach((p) => { counts[p.state]++; });
+    res.json({ pending, counts, total: pending.length });
+  } catch (err) { next(err); }
+});
+
 router.get('/results/:event_id/groups', requireRole(...mediaRoles), async (req, res, next) => {
   try {
     const { rows } = await pool.query(
