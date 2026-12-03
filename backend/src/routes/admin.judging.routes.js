@@ -260,6 +260,10 @@ async function computeGroup(eventId, ageGroupId, cfg) {
       r.place = 3;
       r.rank_points = Number(cfg.rank_pts_third) || 0;
     }
+    // A redundant additional 3rd: the row already placed in the top 3 by ranking,
+    // so the extra flag grants no trophy (e.g. a 3rd-place tie resolved by tie-break).
+    // Cleared on persist so it never reaches the published figures.
+    r.extra_redundant = r.extra_prize_type === 'additional_3rd' && i < maxPlaces;
     // Participation bonus is NOT added to the participant's total (it feeds the
     // school award only — rule #16). Individual total = rank + grade.
     r.total_points = r.rank_points + r.grade_points;
@@ -587,10 +591,12 @@ async function persistResults(client, eventId, results) {
          rank_points = EXCLUDED.rank_points, grade_points = EXCLUDED.grade_points,
          participation_bonus_pts = EXCLUDED.participation_bonus_pts,
          tie_flag = EXCLUDED.tie_flag, divergence_flag = EXCLUDED.divergence_flag,
+         extra_prize_type = CASE WHEN $11 THEN NULL ELSE event_results.extra_prize_type END,
+         extra_prize_approved_by = CASE WHEN $11 THEN NULL ELSE event_results.extra_prize_approved_by END,
          updated_at = NOW()
        WHERE event_results.is_published = FALSE`,
       [r.registration_id, eventId, r.place, r.final_rank, r.grade, r.rank_points, r.grade_points,
-       r.participation_bonus_pts, r.tie_flag, r.divergence_flag]);
+       r.participation_bonus_pts, r.tie_flag, r.divergence_flag, !!r.extra_redundant]);
   }
 }
 
