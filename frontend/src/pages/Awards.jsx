@@ -328,6 +328,33 @@ function TrophyCount({ trophy }) {
             </div>
           </div>
         </div>
+
+        {(ind.extra_detail || []).length > 0 && (
+          <div className="mt-4">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Extra prizes granted ({(ind.extra_detail || []).length}) — every published result flagged an additional 3rd or consolation
+            </p>
+            <div className="max-h-80 overflow-auto rounded-lg border border-slate-200">
+              <table className="min-w-full text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-left text-[10px] uppercase tracking-wide text-slate-500">
+                  <tr><th className="px-2 py-1.5">Event</th><th className="px-2 py-1.5">Group</th><th className="px-2 py-1.5 text-right">Chest</th><th className="px-2 py-1.5">Name</th><th className="px-2 py-1.5">Type</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(ind.extra_detail || []).map((r, i) => (
+                    <tr key={i} className={r.disqualified ? 'bg-red-50/50 text-slate-400 line-through' : ''}>
+                      <td className="px-2 py-1.5"><span className="font-mono text-[10px] text-navy-600">{r.event_code}</span> {r.event_name}</td>
+                      <td className="px-2 py-1.5 text-slate-500">{r.age_group_code}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{r.chest_number ?? '—'}</td>
+                      <td className="px-2 py-1.5">{r.name || '—'}</td>
+                      <td className="px-2 py-1.5">{r.extra_prize_type === 'additional_3rd' ? 'Additional 3rd' : 'Consolation'}{r.disqualified ? ' (DQ — not counted)' : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">The count above excludes disqualified rows. If any entry here was not actually granted, remove its extra prize on the Results page for that event, then Refresh.</p>
+          </div>
+        )}
       </details>
     </Card>
   );

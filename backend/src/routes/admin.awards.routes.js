@@ -295,10 +295,27 @@ async function computeTrophyCount(yearId) {
          JOIN registrations r ON r.id = er.registration_id
          JOIN events e ON e.id = er.event_id
         WHERE r.year_id = $1 AND e.event_kind = 'individual' AND er.is_published = TRUE
+          AND COALESCE(er.is_disqualified, FALSE) = FALSE
           AND er.extra_prize_type IS NOT NULL
         GROUP BY er.extra_prize_type`, [yearId]);
     const extraMap = { additional_3rd: 0, consolation: 0 };
     for (const x of extras) extraMap[x.extra_prize_type] = x.n;
+
+    // Line-by-line list of every published individual result carrying an extra
+    // prize, so the actual grants can be verified (and any wrong one spotted).
+    const { rows: extraDetail } = await pool.query(
+      `SELECT e.event_code, e.event_name, ag.code AS age_group_code,
+              ca.chest_number, p.full_name AS name, er.extra_prize_type,
+              COALESCE(er.is_disqualified, FALSE) AS disqualified
+         FROM event_results er
+         JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = er.event_id
+         LEFT JOIN age_groups ag ON ag.id = r.age_group_id
+         LEFT JOIN participants p ON p.id = r.participant_id
+         LEFT JOIN chest_assignments ca ON ca.registration_id = r.id
+        WHERE r.year_id = $1 AND e.event_kind = 'individual' AND er.is_published = TRUE
+          AND er.extra_prize_type IS NOT NULL
+        ORDER BY e.event_code, ag.sort_order NULLS LAST, ca.chest_number NULLS LAST`, [yearId]);
 
     // Teams — per (event x age group) contest, the top min(teams,3) teams win
     // (1 team -> 1st only; 2 -> 1st,2nd; 3+ -> top 3). Every member of a winning
@@ -361,6 +378,7 @@ async function computeTrophyCount(yearId) {
         cells_published: cellsPublished,
         decided_published: { first: dmap[1], second: dmap[2], third: dmap[3],
           additional_3rd: extraMap.additional_3rd, consolation: extraMap.consolation },
+        extra_detail: extraDetail,
         cells: cellRows,
       },
       team: {
