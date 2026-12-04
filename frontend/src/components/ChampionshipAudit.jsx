@@ -230,7 +230,6 @@ function KcaGroup({ g }) {
                     </Td>
                     <Td>
                       <span className={m.member_status === 'active' ? 'text-emerald-700' : 'text-amber-700'}>{m.member_status || '—'}</span>
-                      {m.member_upto && <span className="block text-xs text-slate-400">upto {m.member_upto}{m.member_valid === false ? ' · expired' : ''}</span>}
                     </Td>
                     <Td className="text-right tabular-nums">{m.points}</Td>
                     <Td className="text-center tabular-nums">{m.firsts}</Td>

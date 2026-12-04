@@ -518,8 +518,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
               er.prize_place, er.grade,
               (er.rank_points + er.grade_points)::float AS pts,
               er.is_published,
-              u.kca_member_no AS member_no, u.membership_status AS member_status,
-              u.member_subscription_upto AS member_upto
+              u.kca_member_no AS member_no, u.membership_status AS member_status
          FROM event_results er
          JOIN registrations reg ON reg.id = er.registration_id
          JOIN participants p    ON p.id = reg.participant_id
@@ -550,7 +549,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         pid: r.pid, name: r.full_name, school: r.school,
         gender: r.gender || null,
         member_no: r.member_no || null, member_status: r.member_status || null,
-        member_upto: r.member_upto || null, member: r.member_status === 'active',
+        member: r.member_status === 'active',
         ag_id: r.ag_id, ag_label: r.ag_label, ag_sort: r.ag_sort,
         firsts: 0, seconds: 0, thirds: 0, aGrades: 0,
         catPrize: new Set(), cat: new Map(), unpublished: 0,
@@ -601,8 +600,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         firsts: d.firsts, seconds: d.seconds, thirds: d.thirds, a_grades: d.aGrades,
         cat_prize_count: d.catPrize.size, categories: [...d.catPrize].sort(),
         cat_points: catPts, team: d.team, unpublished: d.unpublished,
-        member_no: d.member_no, member_status: d.member_status, member_upto: d.member_upto,
-        member_valid: (d.member_upto && requiredUpto) ? (d.member_upto >= requiredUpto) : null,
+        member_no: d.member_no, member_status: d.member_status,
       });
     }
 
@@ -647,7 +645,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         ag_id: g.ag_id, ag_label: g.ag_label, special: g.special, champion_is_member: g.champion_is_member,
         members: members.map((p) => ({
           pid: p.pid, name: p.name, school: p.school,
-          member_no: p.member_no, member_status: p.member_status, member_upto: p.member_upto, member_valid: p.member_valid,
+          member_no: p.member_no, member_status: p.member_status,
           points: p.points, firsts: p.firsts, a_grades: p.a_grades, cat_prize_count: p.cat_prize_count,
           team: p.team.participated,
           meets54: p.member && p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35,
