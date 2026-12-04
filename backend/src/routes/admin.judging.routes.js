@@ -491,9 +491,16 @@ router.post('/results/:event_id/:age_group_id/extra-prize', requireRole(...viewR
        FROM registrations r LEFT JOIN event_results er ON er.registration_id = r.id
        WHERE r.id = $1`, [registration_id]);
     if (!reg[0]) return res.status(404).json({ error: 'Registration not found' });
-    // Block only a genuine ranked winner; a place that came from a prior extra is fine to change.
-    if (extra_prize_type !== null && reg[0].prize_place && !reg[0].extra_prize_type) {
-      return res.status(409).json({ error: 'This chest already holds a main prize place — an extra prize is for non-winners.' });
+    // Block only a genuine ranked winner, judged by the CURRENT computation (not a
+    // possibly-stale stored prize_place): a rank-3 child in a small "1st & 2nd only"
+    // contest has no computed place, so they ARE eligible for an additional 3rd.
+    if (extra_prize_type !== null) {
+      const cfgChk = await activeCfg();
+      const chk = await computeGroup(eventId, ag, cfgChk);
+      const me = (chk.results || []).find((x) => String(x.registration_id) === String(registration_id));
+      if (me && me.place && !me.extra_prize_type) {
+        return res.status(409).json({ error: 'This chest already holds a main prize place — an extra prize is for non-winners.' });
+      }
     }
 
     // An Additional 3rd is a full 3rd place: store its place (3) and 3rd-place rank
