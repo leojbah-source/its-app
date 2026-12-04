@@ -188,6 +188,67 @@ function RatnaTable({ r }) {
   );
 }
 
+function KcaGroup({ g }) {
+  const special = (g.members || []).find((m) => m.pid === g.special) || null;
+  return (
+    <Card className="p-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-semibold text-navy-800">{g.ag_label}</h4>
+        <div className="text-sm">
+          {g.special ? (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-gold-700">
+              <Trophy size={15} /> §5.4: {special?.name} <span className="font-normal text-slate-500">· {special?.points} pts</span>
+            </span>
+          ) : g.champion_is_member ? (
+            <span className="text-slate-500">Not awarded — group champion is a KCA member</span>
+          ) : (
+            <span className="text-slate-500">No qualifying KCA child</span>
+          )}
+        </div>
+      </div>
+      {(!g.members || g.members.length === 0) ? (
+        <p className="text-sm text-slate-400">No KCA member IDs entered in this group.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-sm">
+            <thead>
+              <tr className="border-b border-slate-200">
+                <Th>Member ID</Th><Th>Participant</Th><Th>Membership</Th><Th className="text-right">Pts</Th>
+                <Th className="text-center">1st</Th><Th className="text-center">A</Th><Th className="text-center">Cats</Th>
+                <Th className="text-center">Team</Th><Th>§5.4</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.members.map((m) => {
+                const isW = m.pid === g.special;
+                return (
+                  <tr key={m.pid} className={`border-b border-slate-100 ${isW ? 'bg-gold-50' : ''}`}>
+                    <Td className="font-mono text-navy-800">{m.member_no}</Td>
+                    <Td className={isW ? 'font-semibold' : ''}>
+                      {isW && <Trophy size={13} className="mr-1 inline text-gold-600" />}
+                      {m.name}<span className="block text-xs text-slate-400">{m.school}</span>
+                    </Td>
+                    <Td>
+                      <span className={m.member_status === 'active' ? 'text-emerald-700' : 'text-amber-700'}>{m.member_status || '—'}</span>
+                      {m.member_upto && <span className="block text-xs text-slate-400">upto {m.member_upto}{m.member_valid === false ? ' · expired' : ''}</span>}
+                    </Td>
+                    <Td className="text-right tabular-nums">{m.points}</Td>
+                    <Td className="text-center tabular-nums">{m.firsts}</Td>
+                    <Td className="text-center tabular-nums">{m.a_grades}</Td>
+                    <Td className="text-center tabular-nums">{m.cat_prize_count}</Td>
+                    <Td className="text-center">{m.team ? '✓' : '—'}</Td>
+                    <Td>{m.meets54 ? <Badge tone="success">meets §5.4</Badge> : <span className="text-xs text-red-600">{(m.fail54 || []).join(' · ')}</span>}</Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function ChampionshipAudit({ token }) {
   const [audit, setAudit] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -241,6 +302,17 @@ export default function ChampionshipAudit({ token }) {
             <h3 className="mb-2 font-semibold text-navy-900">Group Championship (§5.3) & KCA Special (§5.4)</h3>
             <div className="space-y-3">
               {audit.groups.map((g) => <GroupTable key={g.ag_id} g={g} />)}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 font-semibold text-navy-900">KCA members — by age group (§5.4 verification)</h3>
+            <p className="mb-2 text-xs text-slate-500">
+              Every participant whose parent entered a KCA member ID{audit.required_subscription_upto ? ` (subscription required up to ${audit.required_subscription_upto})` : ''}.
+              Verify the codes against your records. §5.4 is awarded only when that group's champion is not a KCA member.
+            </p>
+            <div className="space-y-3">
+              {audit.kca_by_group.map((g) => <KcaGroup key={g.ag_id} g={g} />)}
             </div>
           </div>
 

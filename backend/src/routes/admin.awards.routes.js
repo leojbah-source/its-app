@@ -506,17 +506,24 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
     const yearId = await resolveYearId(req.params.year_id);
     if (!yearId) return res.status(400).json({ error: 'No active year' });
 
+    const { rows: ycRows } = await pool.query(
+      `SELECT member_subscription_upto FROM year_config WHERE id = $1`, [yearId]);
+    const requiredUpto = ycRows[0]?.member_subscription_upto || null;
+
     const { rows: ind } = await pool.query(
-      `SELECT p.id AS pid, p.full_name, p.gender, p.membership_status,
+      `SELECT p.id AS pid, p.full_name, p.gender,
               COALESCE(sch.name,'') AS school,
               ag.id AS ag_id, ag.label AS ag_label, ag.sort_order AS ag_sort,
               c.name AS cat_name, c.sort_order AS cat_sort,
               er.prize_place, er.grade,
               (er.rank_points + er.grade_points)::float AS pts,
-              er.is_published
+              er.is_published,
+              u.kca_member_no AS member_no, u.membership_status AS member_status,
+              u.member_subscription_upto AS member_upto
          FROM event_results er
          JOIN registrations reg ON reg.id = er.registration_id
          JOIN participants p    ON p.id = reg.participant_id
+         LEFT JOIN users u      ON u.id = p.created_by
          JOIN events e          ON e.id = reg.event_id
          JOIN categories c      ON c.id = e.category_id
          JOIN age_groups ag     ON ag.id = reg.age_group_id
@@ -541,7 +548,9 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
     const get = (r) => {
       if (!P.has(r.pid)) P.set(r.pid, {
         pid: r.pid, name: r.full_name, school: r.school,
-        gender: r.gender || null, member: r.membership_status === 'active',
+        gender: r.gender || null,
+        member_no: r.member_no || null, member_status: r.member_status || null,
+        member_upto: r.member_upto || null, member: r.member_status === 'active',
         ag_id: r.ag_id, ag_label: r.ag_label, ag_sort: r.ag_sort,
         firsts: 0, seconds: 0, thirds: 0, aGrades: 0,
         catPrize: new Set(), cat: new Map(), unpublished: 0,
@@ -592,6 +601,8 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         firsts: d.firsts, seconds: d.seconds, thirds: d.thirds, a_grades: d.aGrades,
         cat_prize_count: d.catPrize.size, categories: [...d.catPrize].sort(),
         cat_points: catPts, team: d.team, unpublished: d.unpublished,
+        member_no: d.member_no, member_status: d.member_status, member_upto: d.member_upto,
+        member_valid: (d.member_upto && requiredUpto) ? (d.member_upto >= requiredUpto) : null,
       });
     }
 
@@ -618,12 +629,32 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         special = sq[0] ? sq[0].pid : null;
       }
       g.special = special;
+      g.champion_is_member = champ ? champ.member : false;
       const keep = new Set([...g.qualified, ...g.all.slice(0, 12).map(p => p.pid)]);
       if (special) keep.add(special);
       g.candidates = g.all.filter(p => keep.has(p.pid)).map(p => ({ ...p, qualifies: groupQual(p),
         fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.participated && 'no team event' ].filter(Boolean) }));
       delete g.all;
     }
+
+    // §5.4 verification: every participant whose parent entered a KCA member ID,
+    // grouped by age group, with points so the Chairman can check the codes.
+    const byAgAll = new Map();
+    for (const p of list) { if (!byAgAll.has(p.ag_id)) byAgAll.set(p.ag_id, []); byAgAll.get(p.ag_id).push(p); }
+    const kca_by_group = groups.map((g) => {
+      const members = (byAgAll.get(g.ag_id) || []).filter((p) => p.member_no).sort(byPoints);
+      return {
+        ag_id: g.ag_id, ag_label: g.ag_label, special: g.special, champion_is_member: g.champion_is_member,
+        members: members.map((p) => ({
+          pid: p.pid, name: p.name, school: p.school,
+          member_no: p.member_no, member_status: p.member_status, member_upto: p.member_upto, member_valid: p.member_valid,
+          points: p.points, firsts: p.firsts, a_grades: p.a_grades, cat_prize_count: p.cat_prize_count,
+          team: p.team.participated,
+          meets54: p.member && p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35,
+          fail54: [ !p.member && 'parent not active member', p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', !p.team.participated && 'no team event', p.points < 35 && '<35 pts' ].filter(Boolean),
+        })),
+      };
+    });
 
     // §5.5 Kalathilakam (girl) / §5.6 Kalaprathibha (boy)
     const indivQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.ab;
@@ -672,7 +703,8 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         participants_with_unpublished_results: list.filter(p => p.unpublished > 0).length,
         gender_unknown: list.filter(p => !p.gender).length,
       },
-      groups, kalathilakam, kalaprathibha, ratna,
+      required_subscription_upto: requiredUpto,
+      groups, kca_by_group, kalathilakam, kalaprathibha, ratna,
     });
   } catch (err) { next(err); }
 });
