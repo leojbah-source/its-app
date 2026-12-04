@@ -492,4 +492,189 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ---------------------------------------------------------------------------
+// GET /:year_id/championship-audit  (Chairman/SuperAdmin)
+// Applies the General Rules §5 qualification criteria to FINALISED individual
+// results + team participation, and reports each candidate with per-criterion
+// pass/fail so the Chairman can verify the winners. Read-only. Gender and KCA
+// membership are read from participants (participants.gender / membership_status).
+// Team-event points are NOT added to championship totals (§4); team
+// participation and team A/B grade are used only as qualifiers.
+// ---------------------------------------------------------------------------
+router.get('/:year_id/championship-audit', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+
+    const { rows: ind } = await pool.query(
+      `SELECT p.id AS pid, p.full_name, p.gender, p.membership_status,
+              COALESCE(sch.name,'') AS school,
+              ag.id AS ag_id, ag.label AS ag_label, ag.sort_order AS ag_sort,
+              c.name AS cat_name, c.sort_order AS cat_sort,
+              er.prize_place, er.grade,
+              (er.rank_points + er.grade_points)::float AS pts,
+              er.is_published
+         FROM event_results er
+         JOIN registrations reg ON reg.id = er.registration_id
+         JOIN participants p    ON p.id = reg.participant_id
+         JOIN events e          ON e.id = reg.event_id
+         JOIN categories c      ON c.id = e.category_id
+         JOIN age_groups ag     ON ag.id = reg.age_group_id
+         LEFT JOIN schools sch  ON sch.id = p.school_id
+        WHERE reg.year_id = $1 AND er.is_finalised = TRUE
+          AND reg.participant_id IS NOT NULL AND e.event_kind = 'individual'
+          AND COALESCE(er.is_disqualified, FALSE) = FALSE`, [yearId]);
+
+    const { rows: team } = await pool.query(
+      `SELECT tm.participant_id AS pid, e.event_name,
+              tm.attendance_status AS att, er.grade AS team_grade,
+              er.prize_place AS team_place
+         FROM team_members tm
+         JOIN teams t           ON t.id = tm.team_id
+         JOIN registrations reg ON reg.team_id = t.id
+         JOIN events e          ON e.id = reg.event_id
+         LEFT JOIN event_results er ON er.registration_id = reg.id AND er.is_finalised = TRUE
+        WHERE t.year_id = $1 AND e.event_kind = 'team'
+          AND COALESCE(e.is_cancelled, FALSE) = FALSE`, [yearId]);
+
+    const P = new Map();
+    const get = (r) => {
+      if (!P.has(r.pid)) P.set(r.pid, {
+        pid: r.pid, name: r.full_name, school: r.school,
+        gender: r.gender || null, member: r.membership_status === 'active',
+        ag_id: r.ag_id, ag_label: r.ag_label, ag_sort: r.ag_sort,
+        firsts: 0, seconds: 0, thirds: 0, aGrades: 0,
+        catPrize: new Set(), cat: new Map(), unpublished: 0,
+        team: { participated: false, ab: false, events: [] },
+      });
+      return P.get(r.pid);
+    };
+    for (const r of ind) {
+      const d = get(r);
+      const pts = Number(r.pts) || 0;
+      if (r.grade === 'A') d.aGrades += 1;
+      if (r.prize_place === 1) d.firsts += 1;
+      else if (r.prize_place === 2) d.seconds += 1;
+      else if (r.prize_place === 3) d.thirds += 1;
+      if (r.prize_place >= 1 && r.prize_place <= 3) d.catPrize.add(r.cat_name);
+      if (!r.is_published) d.unpublished += 1;
+      let cm = d.cat.get(r.cat_name);
+      if (!cm) { cm = { name: r.cat_name, sort: r.cat_sort, results: [], firsts: 0, aGrades: 0 }; d.cat.set(r.cat_name, cm); }
+      cm.results.push(pts);
+      if (r.prize_place === 1) cm.firsts += 1;
+      if (r.grade === 'A') cm.aGrades += 1;
+    }
+    for (const r of team) {
+      const d = P.get(r.pid);
+      if (!d) continue;
+      const present = r.att !== 'absent';
+      if (present) {
+        d.team.participated = true;
+        if (r.team_grade === 'A' || r.team_grade === 'B') d.team.ab = true;
+      }
+      d.team.events.push({ event: r.event_name, grade: r.team_grade || null, place: r.team_place || null, present });
+    }
+
+    const list = [];
+    for (const d of P.values()) {
+      let points = 0, capped = 0;
+      const catPts = {};
+      for (const cm of d.cat.values()) {
+        const s = cm.results.reduce((a, b) => a + b, 0);
+        points += s;
+        capped += cm.results.slice().sort((a, b) => b - a).slice(0, 6).reduce((a, b) => a + b, 0);
+        catPts[cm.name] = { points: Math.round(s * 100) / 100, firsts: cm.firsts, aGrades: cm.aGrades };
+      }
+      list.push({
+        pid: d.pid, name: d.name, school: d.school, gender: d.gender, member: d.member,
+        ag_id: d.ag_id, ag_label: d.ag_label, ag_sort: d.ag_sort,
+        points: Math.round(points * 100) / 100, capped_points: Math.round(capped * 100) / 100,
+        firsts: d.firsts, seconds: d.seconds, thirds: d.thirds, a_grades: d.aGrades,
+        cat_prize_count: d.catPrize.size, categories: [...d.catPrize].sort(),
+        cat_points: catPts, team: d.team, unpublished: d.unpublished,
+      });
+    }
+
+    const byPoints = (a, b) => b.points - a.points || b.firsts - a.firsts || b.seconds - a.seconds || b.thirds - a.thirds || a.name.localeCompare(b.name);
+    const byCapped = (a, b) => b.capped_points - a.capped_points || b.firsts - a.firsts || b.seconds - a.seconds || b.thirds - a.thirds || a.name.localeCompare(b.name);
+
+    // §5.3 Group Championship (one per age group) + §5.4 KCA Special
+    const groupQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.participated;
+    const ags = new Map();
+    for (const p of list) {
+      if (!ags.has(p.ag_id)) ags.set(p.ag_id, { ag_id: p.ag_id, ag_label: p.ag_label, ag_sort: p.ag_sort, all: [] });
+      ags.get(p.ag_id).all.push(p);
+    }
+    const groups = [...ags.values()].sort((a, b) => (a.ag_sort ?? 999) - (b.ag_sort ?? 999));
+    for (const g of groups) {
+      g.all.sort(byPoints);
+      const q = g.all.filter(groupQual).sort(byPoints);
+      const champ = q[0] || null;
+      g.champion = champ ? champ.pid : null;
+      g.qualified = q.map(p => p.pid);
+      let special = null;
+      if (champ && !champ.member) {
+        const sq = g.all.filter(p => p.member && p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35).sort(byPoints);
+        special = sq[0] ? sq[0].pid : null;
+      }
+      g.special = special;
+      const keep = new Set([...g.qualified, ...g.all.slice(0, 12).map(p => p.pid)]);
+      if (special) keep.add(special);
+      g.candidates = g.all.filter(p => keep.has(p.pid)).map(p => ({ ...p, qualifies: groupQual(p),
+        fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.participated && 'no team event' ].filter(Boolean) }));
+      delete g.all;
+    }
+
+    // §5.5 Kalathilakam (girl) / §5.6 Kalaprathibha (boy)
+    const indivQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.ab;
+    const mkTop = (gender) => {
+      const poolG = list.filter(p => p.gender === gender);
+      const q = poolG.filter(indivQual).sort(byCapped);
+      const top = poolG.slice().sort(byCapped).slice(0, 15);
+      const keep = new Set([...q.map(p => p.pid), ...top.map(p => p.pid)]);
+      return {
+        winner: q[0] ? q[0].pid : null,
+        candidates: poolG.filter(p => keep.has(p.pid)).sort(byCapped).map(p => ({ ...p, qualifies: indivQual(p),
+          fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.ab && 'no A/B grade in a team event' ].filter(Boolean) })),
+      };
+    };
+    const kalathilakam = mkTop('F');
+    const kalaprathibha = mkTop('M');
+
+    // §5.7 Special (Ratna) awards per category
+    const RATNA = [
+      { key: 'natya', label: 'Natya Ratna (Dance)', match: 'Natya' },
+      { key: 'sangeet', label: 'Sangeeta Ratna (Song)', match: 'Sangeet' },
+      { key: 'kala', label: 'Kala Ratna (Arts & Crafts)', match: 'Kala' },
+      { key: 'sahitya', label: 'Sahitya Ratna (Literary)', match: 'Sahitya' },
+    ];
+    const ratna = RATNA.map(rn => {
+      const cands = [];
+      for (const p of list) {
+        const catName = Object.keys(p.cat_points).find(n => n.includes(rn.match));
+        if (!catName) continue;
+        const cp = p.cat_points[catName];
+        const qualifies = cp.firsts >= 1 && cp.aGrades >= 1 && p.team.participated;
+        cands.push({ pid: p.pid, name: p.name, school: p.school, ag_label: p.ag_label, gender: p.gender,
+          cat_points: cp.points, firsts_in_cat: cp.firsts, a_in_cat: cp.aGrades, team: p.team.participated,
+          qualifies, fail: [ cp.firsts < 1 && 'no 1st', cp.aGrades < 1 && 'no A grade', !p.team.participated && 'no team event' ].filter(Boolean) });
+      }
+      cands.sort((a, b) => b.cat_points - a.cat_points || b.firsts_in_cat - a.firsts_in_cat || a.name.localeCompare(b.name));
+      const q = cands.filter(c => c.qualifies);
+      const keep = new Set([...q.map(c => c.pid), ...cands.slice(0, 10).map(c => c.pid)]);
+      return { key: rn.key, label: rn.label, winner: q[0] ? q[0].pid : null, candidates: cands.filter(c => keep.has(c.pid)) };
+    });
+
+    res.json({
+      year_id: yearId,
+      note: 'Computed from FINALISED individual results + team participation. Team-event points are excluded from championship totals (rule §4); team participation and team A/B grade are used only as qualifiers. Group Championship and Special Group Championship use full individual points; Kalathilakam/Kalaprathibha use points capped at the best 6 results per category (§5.5.5).',
+      data_caveats: {
+        participants_with_unpublished_results: list.filter(p => p.unpublished > 0).length,
+        gender_unknown: list.filter(p => !p.gender).length,
+      },
+      groups, kalathilakam, kalaprathibha, ratna,
+    });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;

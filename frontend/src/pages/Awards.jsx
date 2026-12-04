@@ -6,6 +6,7 @@ import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RefreshCw, Download, Trophy, School, GraduationCap, Award, ChevronRight, X } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
+import ChampionshipAudit from '../components/ChampionshipAudit';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { PageLoader } from '../components/ui/States';
@@ -104,6 +105,7 @@ export default function Awards() {
         : !data ? null
         : (
           <div className="space-y-5">
+            <ChampionshipAudit token={token} />
             <TrophyCount trophy={trophy} />
             <Card className="p-0 overflow-hidden">
               <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2 text-sm font-semibold text-navy-800"><School size={15} /> School awards (total points)</div>
