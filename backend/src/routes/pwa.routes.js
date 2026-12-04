@@ -118,7 +118,24 @@ router.get('/my-results', async (req, res, next) => {
       { rank_points: 0, grade_points: 0, participation_bonus_pts: 0, total_points: 0 }
     );
 
-    res.json({ results: rows, totals });
+    // Team-event results: events where this child is a team member. Shown as a
+    // separate section; points stay out of the individual running total.
+    const { rows: teamRows } = await pool.query(
+      `SELECT e.event_name, c.name AS category, ag.label AS age_group, t.team_name,
+              er.prize_place, er.final_rank, er.grade, er.extra_prize_type
+         FROM event_results er
+         JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = er.event_id
+         JOIN teams t ON t.id = r.team_id
+         LEFT JOIN categories c ON c.id = e.category_id
+         LEFT JOIN age_groups ag ON ag.id = r.age_group_id
+        WHERE er.is_published = TRUE
+          AND r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $1)
+        ORDER BY e.event_name`,
+      [req.user.participantId]
+    );
+
+    res.json({ results: rows, team_results: teamRows, totals });
   } catch (err) { next(err); }
 });
 
