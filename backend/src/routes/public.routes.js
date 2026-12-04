@@ -166,7 +166,9 @@ router.get('/results', async (req, res, next) => {
       `SELECT res.event_id, e.event_code, e.event_name, cat.name AS category,
               r.age_group_id, ag.label AS age_group, ag.sort_order AS ag_sort,
               res.prize_place AS place, res.grade,
-              p.full_name AS child_name, sch.name AS school,
+              COALESCE(p.full_name, t.team_name) AS child_name,
+              COALESCE(psch.name, tsch.name) AS school,
+              (r.team_id IS NOT NULL) AS is_team,
               ca.chest_number,
               to_char(COALESCE(
                 (SELECT MIN(sc.event_date) FROM schedule sc
@@ -176,14 +178,16 @@ router.get('/results', async (req, res, next) => {
        FROM event_results res
        JOIN events e ON e.id = res.event_id
        JOIN registrations r ON r.id = res.registration_id
-       JOIN participants p ON p.id = r.participant_id
+       LEFT JOIN participants p ON p.id = r.participant_id
+       LEFT JOIN teams t ON t.id = r.team_id
        LEFT JOIN categories cat ON cat.id = e.category_id
        LEFT JOIN age_groups ag ON ag.id = r.age_group_id
-       LEFT JOIN schools sch ON sch.id = p.school_id
+       LEFT JOIN schools psch ON psch.id = p.school_id
+       LEFT JOIN schools tsch ON tsch.id = t.school_id
        LEFT JOIN chest_assignments ca ON ca.registration_id = res.registration_id
        WHERE r.year_id = $1 AND res.is_published = true
          AND ($2::int IS NULL OR res.event_id = $2)
-       ORDER BY event_date NULLS LAST, e.event_code, ag.sort_order NULLS LAST, p.full_name`,
+       ORDER BY event_date NULLS LAST, e.event_code, ag.sort_order NULLS LAST, COALESCE(p.full_name, t.team_name)`,
       [yearId, req.query.event_id || null]
     );
     res.json(rows);
