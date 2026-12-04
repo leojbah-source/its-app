@@ -331,8 +331,7 @@ export default function Results() {
               <Badge tone={data.complete ? 'success' : 'danger'}>{data.complete ? 'scoring complete' : 'scoring incomplete'}</Badge>
               {data.judges_total > 0 && <Badge tone={data.all_done ? 'success' : 'gold'}>judges done {data.judges_done}/{data.judges_total}</Badge>}
               {flagged > 0 && <Badge tone="gold"><span className="inline-flex items-center gap-1"><AlertTriangle size={11} /> {flagged} flagged</span></Badge>}
-              {data.prize_cap === 0 && <Badge tone="danger">no prizes · {data.participant_count} &lt; {data.no_prize_below}</Badge>}
-              {data.prize_cap === 2 && <Badge tone="gold">1st &amp; 2nd only · {data.participant_count} &lt; {data.min_entries_threshold}</Badge>}
+              {data.prize_cap === 0 && <Badge tone="danger">no prize · single entry</Badge>}
               {showTiebreak && <Badge tone="danger"><span className="inline-flex items-center gap-1"><Scale size={11} /> tie to resolve</span></Badge>}
               {state.published ? <Badge tone="success">published</Badge> : state.finalised ? <Badge tone="gold">finalised</Badge> : null}
               <div className="flex-1" />
@@ -499,7 +498,7 @@ export default function Results() {
             </Card>
             <p className="mt-2 text-xs text-slate-500">
               Final rank = the resolved order: lowest sum of the {data.judges.length} judges' ranks, equal sums broken by C1 totals, then C2…, then tiebreaker marks — so a shared rank sum is not a tie once the criteria separate them. “Place” shows prize positions only. Grade is from average % (a separate measure, so neighbouring ranks can differ in grade). Divergence threshold ±{data.absolute_threshold} ranks.
-              {' '}Prizes: {data.is_team ? 'team events award 1st/2nd/3rd regardless of entry count (capped by the number of teams).' : <>none below {data.no_prize_below} entries; 1st &amp; 2nd only below {data.min_entries_threshold}; full top&nbsp;3 at {data.min_entries_threshold}+.</>}
+              {' '}Prizes: {data.is_team ? 'team events award 1st/2nd/3rd regardless of entry count (capped by the number of teams).' : <>up to the top&nbsp;3, capped by the number of entries — a single entry gets no prize (2 entries: 1st &amp; 2nd; 3+: full top&nbsp;3).</>}
             </p>
           </>
         )}

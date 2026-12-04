@@ -271,7 +271,7 @@ function TrophyCount({ trophy }) {
       </div>
 
       <div className="mt-3 space-y-1 text-xs text-slate-500">
-        <p>A cell with 2 entrants counts a 1st + 2nd only; 1 entrant counts a 1st only. Across <b>{ind.cells_total ?? 0}</b> individual event/age-group cells{pending > 0 ? <> — <b>{pending}</b> not yet published, so these figures may still change.</> : <> — all published.</>}</p>
+        <p>A cell with 1 entrant awards no prize; 2 entrants a 1st + 2nd; 3 or more the full top 3. Across <b>{ind.cells_total ?? 0}</b> individual event/age-group cells{pending > 0 ? <> — <b>{pending}</b> not yet published, so these figures may still change.</> : <> — all published.</>}</p>
         <p>Decided so far (published): 1st <b>{dec.first ?? 0}</b> · 2nd <b>{dec.second ?? 0}</b> · 3rd <b>{dec.third ?? 0}</b>
           {(dec.additional_3rd || dec.consolation) ? <> · extra prizes: additional 3rd <b>{dec.additional_3rd || 0}</b>, consolation <b>{dec.consolation || 0}</b></> : null}</p>
         <p>Teams: <b>{team.trophies ?? 0}</b> trophies for the winning teams (<b>{team.winning_teams ?? 0}</b> winning of <b>{team.total_teams ?? 0}</b> teams). Top 3 teams per contest win (fewer if fewer than 3 teams); every member of a winning team gets a trophy. Decided so far: <b>{team.decided?.trophies ?? 0}</b>.</p>

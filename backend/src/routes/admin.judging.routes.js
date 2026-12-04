@@ -228,7 +228,9 @@ async function computeGroup(eventId, ageGroupId, cfg) {
   const n = activeParticipants.length;
   // Team events award 1st/2nd/3rd regardless of how few teams entered (capped by
   // the number of teams); individual events keep the two-tier entry thresholds.
-  const prizeCap = isTeamEvent ? 3 : (n < noPrizeBelow ? 0 : (minEntriesFull && n < minEntriesFull ? 2 : 3));
+  // Individual events award the full top 3, capped by the number of entries,
+  // except a single entrant gets no prize. Team events always allow top 3.
+  const prizeCap = isTeamEvent ? 3 : (n < 2 ? 0 : 3);
   const maxPlaces = Math.min(prizeCap, n);
 
   // Unresolved EXACT ties: identical rankSum AND identical criteria totals AND equal

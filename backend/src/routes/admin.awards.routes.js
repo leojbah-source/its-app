@@ -267,15 +267,14 @@ async function computeTrophyCount(yearId) {
 
     let first = 0, second = 0, third = 0, cellsPublished = 0;
     const cellRows = cells.map((r) => {
-      if (r.n >= 1) first += 1;
-      if (r.n >= 2) second += 1;
+      if (r.n >= 2) { first += 1; second += 1; }
       if (r.n >= 3) third += 1;
       if (r.published) cellsPublished += 1;
       return {
         event_code: r.event_code, event_name: r.event_name,
         category_name: r.category_name, age_group_code: r.age_group_code,
         age_group_label: r.age_group_label, entrants: r.n,
-        trophies: Math.min(3, r.n), published: !!r.published };
+        trophies: r.n < 2 ? 0 : Math.min(3, r.n), published: !!r.published };
     });
 
     // Already DECIDED (published) individual places — catches ties (e.g. two 2nds).
