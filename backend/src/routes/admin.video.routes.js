@@ -301,6 +301,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
       `SELECT to_char(vr.collected_at AT TIME ZONE 'Asia/Bahrain', 'YYYY-MM-DD HH24:MI') AS collected_at,
               e.event_code, e.event_name, ag.code AS age_group, ag.sort_order AS ag_sort,
               ca.chest_number, COALESCE(p.full_name, t.team_name) AS name,
+              COALESCE(NULLIF(t.captain_phone,''), NULLIF(p.guardian_phone,''), NULLIF(pu.phone,''), NULLIF(pu.whatsapp_number,'')) AS contact,
               vr.payment_method, vr.amount, vr.recorded,
               cu.full_name AS collected_by, ru.full_name AS recorded_by
          FROM video_requests vr
@@ -312,6 +313,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
          LEFT JOIN chest_assignments ca ON ca.registration_id = vr.registration_id
          LEFT JOIN users cu ON cu.id = vr.collected_by
          LEFT JOIN users ru ON ru.id = vr.recorded_by
+         LEFT JOIN users pu ON pu.id = COALESCE(p.created_by, t.created_by)
         WHERE vr.year_id = $1
         ORDER BY e.event_code, ag.sort_order NULLS LAST, ca.chest_number NULLS LAST, name`, [yearId]);
 
@@ -323,6 +325,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
       { header: 'Age Group', key: 'ag', width: 11 },
       { header: 'Chest', key: 'chest', width: 8 },
       { header: 'Participant', key: 'name', width: 26 },
+      { header: 'Contact', key: 'contact', width: 16 },
       { header: 'Method', key: 'method', width: 12 },
       { header: 'Amount (BD)', key: 'amount', width: 12 },
       { header: 'Recorded', key: 'recorded', width: 10 },
@@ -338,6 +341,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
       ws.addRow({
         event: `${r.event_code || ''} ${r.event_name || ''}`.trim(), ag: r.age_group || '',
         chest: r.chest_number ?? '', name: String(r.name || '').toUpperCase(),
+        contact: r.contact || '',
         method: r.payment_method === 'benefitpay' ? 'BenefitPay' : 'Cash', amount: amt,
         recorded: r.recorded ? 'Yes' : 'No', collected_by: r.collected_by || '',
         collected_at: r.collected_at || '', recorded_by: r.recorded_by || '',
@@ -345,7 +349,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
     });
     ws.getRow(1).font = { bold: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    ws.autoFilter = { from: 'A1', to: 'J1' };
+    ws.autoFilter = { from: 'A1', to: 'K1' };
     const r3 = (n) => Math.round(n * 1000) / 1000;
     const totRow = ws.addRow({ name: 'TOTAL', amount: r3(total) }); totRow.font = { bold: true };
 
