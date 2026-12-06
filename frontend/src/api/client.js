@@ -691,6 +691,8 @@ export const videoApi = {
   // Videographer (Media): tick recorded / done.
   setRecorded: (token, registration_id, recorded) =>
     request(`/api/admin/video/request/${registration_id}/recorded`, { method: 'PUT', token, body: { recorded } }),
+  setPaymentReceived: (token, registration_id, received) =>
+    request(`/api/admin/video/request/${registration_id}/payment-received`, { method: 'PUT', token, body: { received } }),
   // Opted-in lists.
   requests: (token, params = {}) => request(`/api/admin/video/requests${qs(params)}`, { token }),
   requestsCsv: (token, params = {}) => request(`/api/admin/video/requests${qs({ ...params, format: 'csv' })}`, { token }),

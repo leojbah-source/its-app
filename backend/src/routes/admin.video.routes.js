@@ -182,16 +182,33 @@ router.put('/request/:registration_id/link', requireRole(...recordRoles), async 
 
 // ── GET /api/admin/video/requests — opted-in list (videographer + prep) ──────
 // filters: ?event_id=&age_group_id=&recorded=true|false&year_id=  ?format=csv
+// ── PUT /api/admin/video/request/:registration_id/payment-received ───────
+// body: { received } → mark the video-fee payment as received / not received.
+router.put('/request/:registration_id/payment-received', requireRole(...markRoles), async (req, res, next) => {
+  try {
+    const received = req.body.received === true || req.body.received === 'true';
+    const { rows } = await pool.query(
+      `UPDATE video_requests SET payment_received = $1, updated_at = now()
+        WHERE registration_id = $2 RETURNING id, payment_received`,
+      [received, req.params.registration_id]);
+    if (!rows.length) return res.status(404).json({ error: 'Not opted in' });
+    await logAudit(req, { action: received ? 'VIDEO_PAID' : 'VIDEO_UNPAID',
+      entity: 'video_requests', entityId: rows[0].id, details: {} });
+    res.json({ ok: true, payment_received: rows[0].payment_received });
+  } catch (err) { next(err); }
+});
+
 router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
   try {
     const eventId = toInt(req.query.event_id);
     const ageGroupId = toInt(req.query.age_group_id);
+    const dateFilter = req.query.date ? String(req.query.date).slice(0, 10) : null;
     const yearId = toInt(req.query.year_id) || (await activeYearId());
     const recordedFilter = req.query.recorded === 'true' ? true : req.query.recorded === 'false' ? false : null;
 
     const { rows } = await pool.query(
       `SELECT vr.id, vr.registration_id, vr.event_id, vr.age_group_id,
-              vr.amount, vr.payment_method, vr.recorded, vr.video_url,
+              vr.amount, vr.payment_method, vr.payment_received, vr.recorded, vr.video_url,
               vr.collected_at, vr.recorded_at,
               COALESCE(p.full_name, t.team_name) AS name,
               e.event_code AS event_code, e.event_name AS event_name,
@@ -200,6 +217,7 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
               cu.full_name AS collected_by_name,
               ru.full_name AS recorded_by_name,
               pu.phone AS mobile, pu.whatsapp_number AS whatsapp, pu.email AS email,
+              COALESCE(NULLIF(t.captain_phone,''), NULLIF(p.guardian_phone,''), NULLIF(pu.phone,''), NULLIF(pu.whatsapp_number,'')) AS contact,
               (SELECT to_char(MIN(s.event_date), 'YYYY-MM-DD') FROM schedule s WHERE s.event_id = vr.event_id) AS event_date
        FROM video_requests vr
        JOIN registrations r ON r.id = vr.registration_id
@@ -215,12 +233,15 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
          AND ($2::int IS NULL OR vr.event_id = $2)
          AND ($3::int IS NULL OR vr.age_group_id = $3)
          AND ($4::boolean IS NULL OR vr.recorded = $4)
+         AND ($5::text IS NULL OR EXISTS (
+               SELECT 1 FROM schedule s2 WHERE s2.event_id = vr.event_id
+                AND to_char(s2.event_date, 'YYYY-MM-DD') = $5))
        ORDER BY event_date NULLS LAST, e.event_code, ag.sort_order, ca.chest_number NULLS LAST, name`,
-      [yearId, eventId, ageGroupId, recordedFilter]);
+      [yearId, eventId, ageGroupId, recordedFilter, dateFilter]);
 
     if (req.query.format === 'csv') {
       // No amount here — this CSV is for the videographer. Amounts are in the Finance Excel.
-      const cols = ['event_date', 'event_code', 'event_name', 'age_group', 'chest_number', 'name', 'mobile', 'whatsapp', 'email', 'payment_method', 'recorded', 'collected_by_name', 'recorded_by_name'];
+      const cols = ['event_date', 'event_code', 'event_name', 'age_group', 'chest_number', 'name', 'contact', 'mobile', 'whatsapp', 'email', 'payment_method', 'payment_received', 'recorded', 'collected_by_name', 'recorded_by_name'];
       const header = cols.join(',');
       const body = rows.map((r) => cols.map((c) => `"${String(r[c] ?? '').replace(/"/g, '""')}"`).join(','));
       res.setHeader('Content-Type', 'text/csv');

@@ -32,6 +32,7 @@ export default function Videography() {
   const [relBusy, setRelBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [paidBusy, setPaidBusy] = useState(null);
   const [flash, setFlash] = useState('');
   const [lastSync, setLastSync] = useState(null);
   const pollRef = useRef(null);
@@ -62,11 +63,11 @@ export default function Videography() {
     if (!eventId) { setRows([]); return; }
     if (!quiet) setLoading(true);
     try {
-      const data = await videoApi.requests(token, { event_id: eventId });
+      const data = await videoApi.requests(token, eventId === 'ALL' ? { date } : { event_id: eventId });
       setRows(data); setLastSync(new Date());
     } catch (err) { setFlash(err.message); }
     finally { if (!quiet) setLoading(false); }
-  }, [token, eventId]);
+  }, [token, eventId, date]);
 
   useEffect(() => { setGroupFilter(''); load(); }, [load]);
 
@@ -105,6 +106,7 @@ export default function Videography() {
     total: visible.length,
     recorded: visible.filter((r) => r.recorded).length,
     pending: visible.filter((r) => !r.recorded).length,
+    received: visible.filter((r) => r.payment_received).length,
   }), [visible]);
 
   const evName = events.find((e) => String(e.event_id) === String(eventId));
@@ -126,6 +128,15 @@ export default function Videography() {
     try { await videoApi.setRecorded(token, row.registration_id, !row.recorded); }
     catch (err) { setFlash(err.message); load(true); }
     finally { setBusyId(null); }
+  }
+
+  async function togglePaid(row) {
+    const next = !row.payment_received;
+    setPaidBusy(row.registration_id);
+    setRows((prev) => prev.map((x) => (x.registration_id === row.registration_id ? { ...x, payment_received: next } : x)));
+    try { await videoApi.setPaymentReceived(token, row.registration_id, next); }
+    catch (err) { setFlash(err.message); setRows((prev) => prev.map((x) => (x.registration_id === row.registration_id ? { ...x, payment_received: !next } : x))); }
+    finally { setPaidBusy(null); }
   }
 
   // Export the FULL list of video requests (every date, event and age group,
@@ -214,6 +225,7 @@ export default function Videography() {
             <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Event</label>
             <select className={`${sel} mt-1 w-full`} value={eventId} onChange={(e) => setEventId(e.target.value)}>
               <option value="">Select an event…</option>
+              <option value="ALL">All events (whole day)</option>
               {events.map((e) => <option key={e.event_id} value={e.event_id}>{e.code} · {e.name}</option>)}
             </select>
           </div>
@@ -237,6 +249,7 @@ export default function Videography() {
             <Badge tone="navy">{counts.total} opted</Badge>
             <Badge tone="success">{counts.recorded} recorded</Badge>
             <Badge tone="gold">{counts.pending} pending</Badge>
+            <Badge tone="success">{counts.received} paid</Badge>
             <div className="flex-1" />
             {lastSync && <span className="text-xs text-slate-400">Updated {lastSync.toLocaleTimeString()}</span>}
           </div>
@@ -244,7 +257,7 @@ export default function Videography() {
           <Card className="p-0 overflow-hidden">
             {loading ? <div className="p-6"><PageLoader label="Loading opted-in list…" /></div>
               : visible.length === 0 ? (
-                <p className="py-10 text-center text-sm text-slate-400">No video requests yet for this event.</p>
+                <p className="py-10 text-center text-sm text-slate-400">No video requests yet {eventId === 'ALL' ? 'for this day' : 'for this event'}.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[640px] text-sm">
@@ -252,22 +265,25 @@ export default function Videography() {
                       <tr>
                         <th className="px-3 py-2 w-16">Chest</th>
                         <th className="px-3 py-2">Name</th>
+                        <th className="px-3 py-2">Contact</th>
                         <th className="px-3 py-2">Group</th>
                         <th className="px-3 py-2">Payment</th>
+                        <th className="px-3 py-2">Received</th>
                         <th className="px-3 py-2">Video link</th>
                         <th className="px-3 py-2 text-right">Recorded</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {(() => {
-                        let lastG = null; const out = [];
+                        const allMode = eventId === 'ALL';
+                        let lastSec = null; const out = [];
                         visible.forEach((r) => {
-                          const g = r.age_group_label || r.age_group || '—';
-                          if (g !== lastG) {
-                            lastG = g;
+                          const sec = allMode ? `${r.event_code} · ${r.event_name}` : (r.age_group_label || r.age_group || '—');
+                          if (sec !== lastSec) {
+                            lastSec = sec;
                             out.push(
-                              <tr key={`grp-${g}`} className="bg-slate-100">
-                                <td colSpan={6} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-navy-700">{g}</td>
+                              <tr key={`grp-${sec}`} className="bg-slate-100">
+                                <td colSpan={8} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-navy-700">{sec}</td>
                               </tr>
                             );
                           }
@@ -275,9 +291,16 @@ export default function Videography() {
                         <tr key={r.registration_id} className={r.recorded ? 'bg-emerald-50/40' : 'hover:bg-slate-50'}>
                           <td className="px-3 py-2">{r.chest_number != null ? <span className="font-mono font-semibold text-navy-800">{r.chest_number}</span> : <span className="text-slate-300">—</span>}</td>
                           <td className="px-3 py-2 font-medium text-slate-800">{r.name}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-slate-600">{r.contact ? <a href={`tel:${r.contact}`} className="text-navy-600">{r.contact}</a> : <span className="text-slate-300">—</span>}</td>
                           <td className="px-3 py-2 text-slate-500">{r.age_group_label || r.age_group || '—'}</td>
                           <td className="px-3 py-2">
                             <Badge tone={r.payment_method === 'benefitpay' ? 'navy' : 'slate'}>{r.payment_method === 'benefitpay' ? 'BenefitPay' : 'Cash'}</Badge>
+                          </td>
+                          <td className="px-3 py-2">
+                            <Button size="sm" variant={r.payment_received ? 'primary' : 'outline'} icon={r.payment_received ? Check : Circle}
+                              loading={paidBusy === r.registration_id} onClick={() => togglePaid(r)}>
+                              {r.payment_received ? 'Received' : 'Mark paid'}
+                            </Button>
                           </td>
                           <td className="px-3 py-2">
                             <div className="flex items-center gap-1">
