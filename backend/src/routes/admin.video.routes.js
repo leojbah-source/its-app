@@ -167,9 +167,9 @@ router.put('/request/:registration_id/link', requireRole(...recordRoles), async 
     const url = raw || null;
     const { rows } = await pool.query(
       `UPDATE video_requests
-          SET video_url = $1,
-              video_added_at = CASE WHEN $1 IS NULL THEN NULL ELSE now() END,
-              video_added_by = CASE WHEN $1 IS NULL THEN NULL ELSE $2::int END,
+          SET video_url = $1::text,
+              video_added_at = CASE WHEN $1::text IS NULL THEN NULL ELSE now() END,
+              video_added_by = CASE WHEN $1::text IS NULL THEN NULL ELSE $2::int END,
               updated_at = now()
         WHERE registration_id = $3 RETURNING id, video_url`,
       [url, req.user.id, req.params.registration_id]);
