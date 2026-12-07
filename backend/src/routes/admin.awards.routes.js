@@ -410,6 +410,7 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
     const yearLabel = yc[0] && yc[0].event_year_label ? yc[0].event_year_label : 'ITS';
     const d = await computeTrophyCount(yearId);
     const ip = d.individual.projected, tp = d.team.projected;
+    const add3 = (d.individual.decided_published && d.individual.decided_published.additional_3rd) || 0;
 
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook();
@@ -427,8 +428,8 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
     const rows = [
       ['Individual', '1st place', ip.first],
       ['Individual', '2nd place', ip.second],
-      ['Individual', '3rd place', ip.third],
-      ['Individual', 'Subtotal', ip.total],
+      ['Individual', '3rd place', ip.third + add3],
+      ['Individual', 'Subtotal', ip.total + add3],
       ['Team', '1st place', tp.first],
       ['Team', '2nd place', tp.second],
       ['Team', '3rd place', tp.third],
@@ -438,11 +439,11 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
       const row = ws.addRow(r);
       if (r[1] === 'Subtotal') row.font = { bold: true, italic: true };
     });
-    const grand = ws.addRow(['TOTAL (all trophies)', '', d.grand_total]);
+    const grand = ws.addRow(['TOTAL (all trophies)', '', d.grand_total + add3]);
     grand.font = { bold: true };
     ws.columns = [{ width: 24 }, { width: 14 }, { width: 12 }];
     ws.addRow([]);
-    const note = ws.addRow(['Note: Individual and Team trophies are different types. Figures are the projected maximum from current entries. Team places go to EVERY member of a winning team; per contest the top 3 teams win (fewer if fewer than 3 teams).']);
+    const note = ws.addRow([`Note: Individual and Team trophies are different types. Figures are the projected maximum from current entries. Individual 3rd place includes ${add3} additional 3rd prize(s) granted (e.g. to 4th-rank or tie cases), so it matches the Results export. Team places go to EVERY member of a winning team; per contest the top 3 teams win (fewer if fewer than 3 teams).`]);
     ws.mergeCells(note.number, 1, note.number, 3);
     note.getCell(1).alignment = { wrapText: true };
     note.getCell(1).font = { italic: true, color: { argb: 'FF666666' } };
@@ -483,6 +484,22 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
       teams: r.teams, win: r.winning_teams, p1: r.first, p2: r.second, p3: r.third, t: r.trophies }));
     wt.getRow(1).font = { bold: true };
     wt.views = [{ state: 'frozen', ySplit: 1 }];
+
+    // Sheet 4 — the additional 3rds counted above, itemised for verification.
+    const a3 = (d.individual.extra_detail || []).filter((r) => r.extra_prize_type === 'additional_3rd' && !r.disqualified);
+    const wa = wb.addWorksheet('Additional 3rds');
+    wa.columns = [
+      { header: 'Event', key: 'ev', width: 34 },
+      { header: 'Group', key: 'ag', width: 10 },
+      { header: 'Chest', key: 'chest', width: 8 },
+      { header: 'Participant', key: 'name', width: 26 },
+    ];
+    a3.forEach((r) => wa.addRow({ ev: `${r.event_code || ''} ${r.event_name || ''}`.trim(),
+      ag: r.age_group_code || '', chest: r.chest_number ?? '', name: String(r.name || '').toUpperCase() }));
+    wa.addRow({});
+    const a3tot = wa.addRow({ name: 'TOTAL additional 3rd trophies', chest: a3.length }); a3tot.font = { bold: true };
+    wa.getRow(1).font = { bold: true };
+    wa.views = [{ state: 'frozen', ySplit: 1 }];
 
     const buf = await wb.xlsx.writeBuffer();
     const label = String(yearLabel).replace(/[^A-Za-z0-9]+/g, '-');

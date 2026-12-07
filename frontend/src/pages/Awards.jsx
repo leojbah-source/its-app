@@ -259,17 +259,18 @@ function TrophyCount({ trophy }) {
   const ind = trophy.individual || {};
   const pj = ind.projected || { first: 0, second: 0, third: 0, total: 0 };
   const dec = ind.decided_published || {};
+  const add3 = dec.additional_3rd || 0;
   const team = trophy.team || {};
   const pending = (ind.cells_total || 0) - (ind.cells_published || 0);
   return (
-    <Card title="Trophy count" description="Individual places are the projected maximum from current entries; team trophies go to every member of the winning teams — top 3 teams per contest, or fewer if fewer than 3 teams.">
+    <Card title="Trophy count" description="Individual places are the projected maximum from current entries, plus any additional 3rd prizes granted (so these match the Results export); team trophies go to every member of the winning teams — top 3 teams per contest, or fewer if fewer than 3 teams.">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Tile label="Individual 1st" value={pj.first} />
         <Tile label="Individual 2nd" value={pj.second} />
-        <Tile label="Individual 3rd" value={pj.third} />
-        <Tile label="Individual total" value={pj.total} tone="slate" />
+        <Tile label="Individual 3rd" value={pj.third + add3} />
+        <Tile label="Individual total" value={pj.total + add3} tone="slate" />
         <Tile label="Team (winners’ members)" value={team.trophies ?? 0} tone="gold" />
-        <Tile label="Grand total" value={trophy.grand_total ?? 0} tone="gold" />
+        <Tile label="Grand total" value={(trophy.grand_total ?? 0) + add3} tone="gold" />
       </div>
 
       <div className="mt-3 space-y-1 text-xs text-slate-500">
