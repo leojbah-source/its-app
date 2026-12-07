@@ -113,6 +113,7 @@ export const pwaApi = {
 export const awardsApi = {
   standings: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/standings`, { token }),
   championshipAudit: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-audit`, { token }),
+  participantResults: (token, pid, yearId = 'active') => request(`/api/admin/awards/${yearId}/participant/${pid}`, { token }),
   trophyCount: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/trophy-count`, { token }),
   trophyCountXlsx: async (token, yearId = 'active') => {
     const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/trophy-count-xlsx`, { headers: { Authorization: `Bearer ${token}` } });

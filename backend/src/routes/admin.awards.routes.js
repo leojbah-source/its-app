@@ -13,6 +13,21 @@ const { logAudit } = require('../utils/audit');
 const router = express.Router();
 router.use(authenticate, requireRole('Chairman', 'SuperAdmin'));
 
+// A KCA member ID counts as real only if it contains a digit, is not all zeros,
+// is at least 2 chars, and is not a junk token (Nil/No/NA/None/0 ...). Parents
+// with a valid ID are treated as active members for the §5.4 audit (verify the
+// actual membership manually); junk IDs are ignored.
+const MEMBER_JUNK = new Set(['NA', 'NIL', 'NILL', 'NONE', 'NO', 'N0', 'NAN', 'NILNIL', 'ZERO', 'NILLL']);
+function validMemberId(v) {
+  if (!v) return false;
+  const n = String(v).trim().toUpperCase().replace(/[\s.\-/]/g, '');
+  if (n.length < 2) return false;
+  if (/^0+$/.test(n)) return false;
+  if (!/[0-9]/.test(n)) return false;
+  if (MEMBER_JUNK.has(n)) return false;
+  return true;
+}
+
 async function resolveYearId(param) {
   if (param && param !== 'active') return Number(param);
   const { rows } = await pool.query(`SELECT id FROM year_config WHERE is_active = TRUE LIMIT 1`);
@@ -566,7 +581,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
         pid: r.pid, name: r.full_name, school: r.school,
         gender: r.gender || null,
         member_no: r.member_no || null, member_status: r.member_status || null,
-        member: r.member_status === 'active',
+        member: validMemberId(r.member_no),
         ag_id: r.ag_id, ag_label: r.ag_label, ag_sort: r.ag_sort,
         firsts: 0, seconds: 0, thirds: 0, aGrades: 0,
         catPrize: new Set(), cat: new Map(), unpublished: 0,
@@ -639,7 +654,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
       g.champion = champ ? champ.pid : null;
       g.qualified = q.map(p => p.pid);
       let special = null;
-      if (champ && !champ.member) {
+      if (!champ || !champ.member) {
         const sq = g.all.filter(p => p.member && p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35).sort(byPoints);
         special = sq[0] ? sq[0].pid : null;
       }
@@ -657,16 +672,19 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
     const byAgAll = new Map();
     for (const p of list) { if (!byAgAll.has(p.ag_id)) byAgAll.set(p.ag_id, []); byAgAll.get(p.ag_id).push(p); }
     const kca_by_group = groups.map((g) => {
-      const members = (byAgAll.get(g.ag_id) || []).filter((p) => p.member_no).sort(byPoints);
+      const all = byAgAll.get(g.ag_id) || [];
+      const members = all.filter((p) => p.member).sort(byPoints); // valid IDs only
+      const invalid_ids = all.filter((p) => p.member_no && !p.member).length;
       return {
         ag_id: g.ag_id, ag_label: g.ag_label, special: g.special, champion_is_member: g.champion_is_member,
+        invalid_ids,
         members: members.map((p) => ({
           pid: p.pid, name: p.name, school: p.school,
           member_no: p.member_no, member_status: p.member_status,
           points: p.points, firsts: p.firsts, a_grades: p.a_grades, cat_prize_count: p.cat_prize_count,
           team: p.team.participated,
-          meets54: p.member && p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35,
-          fail54: [ !p.member && 'parent not active member', p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', !p.team.participated && 'no team event', p.points < 35 && '<35 pts' ].filter(Boolean),
+          meets54: p.firsts >= 1 && p.a_grades >= 1 && p.team.participated && p.points >= 35,
+          fail54: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', !p.team.participated && 'no team event', p.points < 35 && '<35 pts' ].filter(Boolean),
         })),
       };
     });
@@ -724,4 +742,51 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ---------------------------------------------------------------------------
+// GET /:year_id/participant/:pid — one participant's full finalised result
+// breakdown (to verify a topper before announcing). Read-only.
+// ---------------------------------------------------------------------------
+router.get('/:year_id/participant/:pid', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    const pid = parseInt(req.params.pid, 10);
+    if (!yearId || !pid) return res.status(400).json({ error: 'Bad request' });
+    const { rows: pr } = await pool.query(
+      `SELECT p.full_name, p.gender, COALESCE(sch.name,'') AS school,
+              ag.label AS age_group, p.membership_status, u.kca_member_no AS member_no
+         FROM participants p
+         LEFT JOIN schools sch ON sch.id = p.school_id
+         LEFT JOIN age_groups ag ON ag.id = p.age_group_id
+         LEFT JOIN users u ON u.id = p.created_by
+        WHERE p.id = $1`, [pid]);
+    if (!pr.length) return res.status(404).json({ error: 'Participant not found' });
+    const { rows: ind } = await pool.query(
+      `SELECT e.event_code, e.event_name, c.name AS category,
+              ca.chest_number, er.prize_place, er.grade,
+              er.rank_points::float AS rank_points, er.grade_points::float AS grade_points,
+              (er.rank_points + er.grade_points)::float AS total,
+              er.extra_prize_type, er.is_published,
+              COALESCE(er.is_disqualified, FALSE) AS disqualified
+         FROM event_results er
+         JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = er.event_id
+         LEFT JOIN categories c ON c.id = e.category_id
+         LEFT JOIN chest_assignments ca ON ca.registration_id = r.id
+        WHERE r.participant_id = $1 AND er.is_finalised = TRUE AND e.event_kind = 'individual'
+        ORDER BY c.sort_order NULLS LAST, e.event_code`, [pid]);
+    const { rows: teams } = await pool.query(
+      `SELECT e.event_name, tm.attendance_status AS att,
+              er.grade AS team_grade, er.prize_place AS team_place
+         FROM team_members tm
+         JOIN teams t ON t.id = tm.team_id
+         JOIN registrations r ON r.team_id = t.id
+         JOIN events e ON e.id = r.event_id
+         LEFT JOIN event_results er ON er.registration_id = r.id AND er.is_finalised = TRUE
+        WHERE tm.participant_id = $1 AND e.event_kind = 'team' AND COALESCE(e.is_cancelled, FALSE) = FALSE
+        ORDER BY e.event_name`, [pid]);
+    res.json({ participant: pr[0], member_valid: validMemberId(pr[0].member_no), individual: ind, teams });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
+
