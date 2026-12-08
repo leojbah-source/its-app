@@ -218,7 +218,9 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
               ru.full_name AS recorded_by_name,
               pu.phone AS mobile, pu.whatsapp_number AS whatsapp, pu.email AS email,
               COALESCE(NULLIF(t.captain_phone,''), NULLIF(p.guardian_phone,''), NULLIF(pu.phone,''), NULLIF(pu.whatsapp_number,'')) AS contact,
-              (SELECT to_char(MIN(s.event_date), 'YYYY-MM-DD') FROM schedule s WHERE s.event_id = vr.event_id) AS event_date
+              (SELECT to_char(MIN(s.event_date), 'YYYY-MM-DD') FROM schedule s
+                WHERE s.event_id = vr.event_id
+                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS event_date
        FROM video_requests vr
        JOIN registrations r ON r.id = vr.registration_id
        LEFT JOIN participants p ON p.id = r.participant_id
@@ -235,6 +237,7 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
          AND ($4::boolean IS NULL OR vr.recorded = $4)
          AND ($5::text IS NULL OR EXISTS (
                SELECT 1 FROM schedule s2 WHERE s2.event_id = vr.event_id
+                AND ag.code = ANY(string_to_array(replace(COALESCE(s2.age_groups, ''), ' ', ''), ','))
                 AND to_char(s2.event_date, 'YYYY-MM-DD') = $5))
        ORDER BY event_date NULLS LAST, e.event_code, ag.sort_order, ca.chest_number NULLS LAST, name`,
       [yearId, eventId, ageGroupId, recordedFilter, dateFilter]);
