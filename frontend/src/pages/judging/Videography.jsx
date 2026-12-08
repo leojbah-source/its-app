@@ -5,7 +5,7 @@
 // during the event appear without a manual reload. A CSV export gives the
 // videographer a prep sheet of everyone who opted, by date and event.
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Video, RefreshCw, Download, Check, Circle, Lock, Unlock } from 'lucide-react';
+import { Video, RefreshCw, Download, Check, Circle, Lock, Unlock, Pause } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { Card, Badge } from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -33,6 +33,9 @@ export default function Videography() {
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [paidBusy, setPaidBusy] = useState(null);
+  const [holdBusy, setHoldBusy] = useState(null);
+  const [methodFilter, setMethodFilter] = useState('');
+  const [linkFilter, setLinkFilter] = useState('');
   const [flash, setFlash] = useState('');
   const [lastSync, setLastSync] = useState(null);
   const pollRef = useRef(null);
@@ -60,10 +63,12 @@ export default function Videography() {
   useEffect(() => { setEventId(''); setRows([]); setGroupFilter(''); }, [date]);
 
   const load = useCallback(async (quiet = false) => {
-    if (!eventId) { setRows([]); return; }
+    const allDates = date === 'ALL';
+    if (!allDates && !eventId) { setRows([]); return; }
     if (!quiet) setLoading(true);
     try {
-      const data = await videoApi.requests(token, eventId === 'ALL' ? { date } : { event_id: eventId });
+      const params = allDates ? {} : eventId === 'ALL' ? { date } : { event_id: eventId };
+      const data = await videoApi.requests(token, params);
       setRows(data); setLastSync(new Date());
     } catch (err) { setFlash(err.message); }
     finally { if (!quiet) setLoading(false); }
@@ -73,10 +78,10 @@ export default function Videography() {
 
   // Auto-refresh every 5 minutes while an event is selected.
   useEffect(() => {
-    if (!eventId) return;
+    if (date !== 'ALL' && !eventId) return;
     pollRef.current = setInterval(() => load(true), REFRESH_MS);
     return () => clearInterval(pollRef.current);
-  }, [eventId, load]);
+  }, [eventId, date, load]);
 
   // Only the age groups scheduled for THIS event on THIS date (from the schedule's
   // per-session age_groups) — not every group that has video requests on other days.
@@ -101,12 +106,20 @@ export default function Videography() {
     return [...m.entries()].map(([code, label]) => ({ code, label }));
   }, [scheduledRows]);
 
-  const visible = useMemo(() => (groupFilter ? scheduledRows.filter((r) => r.age_group === groupFilter) : scheduledRows), [scheduledRows, groupFilter]);
+  const visible = useMemo(() => {
+    let v = groupFilter ? scheduledRows.filter((r) => r.age_group === groupFilter) : scheduledRows;
+    if (methodFilter) v = v.filter((r) => r.payment_method === methodFilter);
+    if (linkFilter === 'saved') v = v.filter((r) => !!r.video_url);
+    else if (linkFilter === 'unsaved') v = v.filter((r) => !r.video_url);
+    return v;
+  }, [scheduledRows, groupFilter, methodFilter, linkFilter]);
   const counts = useMemo(() => ({
     total: visible.length,
     recorded: visible.filter((r) => r.recorded).length,
     pending: visible.filter((r) => !r.recorded).length,
     received: visible.filter((r) => r.payment_received).length,
+    links: visible.filter((r) => r.video_url).length,
+    held: visible.filter((r) => r.release_hold).length,
   }), [visible]);
 
   const evName = events.find((e) => String(e.event_id) === String(eventId));
@@ -137,6 +150,15 @@ export default function Videography() {
     try { await videoApi.setPaymentReceived(token, row.registration_id, next); }
     catch (err) { setFlash(err.message); setRows((prev) => prev.map((x) => (x.registration_id === row.registration_id ? { ...x, payment_received: !next } : x))); }
     finally { setPaidBusy(null); }
+  }
+
+  async function toggleHold(row) {
+    const next = !row.release_hold;
+    setHoldBusy(row.registration_id);
+    setRows((prev) => prev.map((x) => (x.registration_id === row.registration_id ? { ...x, release_hold: next } : x)));
+    try { await videoApi.setReleaseHold(token, row.registration_id, next); }
+    catch (err) { setFlash(err.message); setRows((prev) => prev.map((x) => (x.registration_id === row.registration_id ? { ...x, release_hold: !next } : x))); }
+    finally { setHoldBusy(null); }
   }
 
   // Export the FULL list of video requests (every date, event and age group,
@@ -218,12 +240,13 @@ export default function Videography() {
             <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Date</label>
             <select className={`${sel} mt-1`} value={date} onChange={(e) => setDate(e.target.value)}>
               {dates.length === 0 && <option value="">No scheduled dates</option>}
+              {dates.length > 0 && <option value="ALL">All dates (everything)</option>}
               {dates.map((d) => <option key={d} value={d}>{fmtDay(d)}</option>)}
             </select>
           </div>
           <div className="min-w-[260px] flex-1">
             <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Event</label>
-            <select className={`${sel} mt-1 w-full`} value={eventId} onChange={(e) => setEventId(e.target.value)}>
+            <select className={`${sel} mt-1 w-full`} value={eventId} onChange={(e) => setEventId(e.target.value)} disabled={date === 'ALL'}>
               <option value="">Select an event…</option>
               <option value="ALL">All events (whole day)</option>
               {events.map((e) => <option key={e.event_id} value={e.event_id}>{e.code} · {e.name}</option>)}
@@ -238,18 +261,36 @@ export default function Videography() {
               </select>
             </div>
           )}
+          <div>
+            <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Payment</label>
+            <select className={`${sel} mt-1`} value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)}>
+              <option value="">All methods</option>
+              <option value="cash">Cash</option>
+              <option value="benefitpay">BenefitPay</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Link</label>
+            <select className={`${sel} mt-1`} value={linkFilter} onChange={(e) => setLinkFilter(e.target.value)}>
+              <option value="">All</option>
+              <option value="saved">Link saved</option>
+              <option value="unsaved">No link</option>
+            </select>
+          </div>
           <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => load()}>Refresh</Button>
           <Button variant="gold" size="sm" icon={Download} onClick={downloadCsv}>Download all (CSV)</Button>
         </div>
       </Card>
 
-      {eventId && (
+      {(date === 'ALL' || eventId) && (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Badge tone="navy">{counts.total} opted</Badge>
             <Badge tone="success">{counts.recorded} recorded</Badge>
             <Badge tone="gold">{counts.pending} pending</Badge>
             <Badge tone="success">{counts.received} paid</Badge>
+            <Badge tone="navy">{counts.links} link{counts.links === 1 ? '' : 's'}</Badge>
+            {counts.held > 0 && <Badge tone="danger">{counts.held} on hold</Badge>}
             <div className="flex-1" />
             {lastSync && <span className="text-xs text-slate-400">Updated {lastSync.toLocaleTimeString()}</span>}
           </div>
@@ -257,7 +298,7 @@ export default function Videography() {
           <Card className="p-0 overflow-hidden">
             {loading ? <div className="p-6"><PageLoader label="Loading opted-in list…" /></div>
               : visible.length === 0 ? (
-                <p className="py-10 text-center text-sm text-slate-400">No video requests yet {eventId === 'ALL' ? 'for this day' : 'for this event'}.</p>
+                <p className="py-10 text-center text-sm text-slate-400">No video requests {date === 'ALL' ? 'found' : eventId === 'ALL' ? 'for this day' : 'for this event'}.</p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[640px] text-sm">
@@ -271,24 +312,28 @@ export default function Videography() {
                         <th className="px-3 py-2">Received</th>
                         <th className="px-3 py-2">Video link</th>
                         <th className="px-3 py-2 text-right">Recorded</th>
+                        <th className="px-3 py-2 text-right">Release</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {(() => {
+                        const allDates = date === 'ALL';
                         const allMode = eventId === 'ALL';
                         let lastSec = null; const out = [];
                         visible.forEach((r) => {
-                          const sec = allMode ? `${r.event_code} · ${r.event_name}` : (r.age_group_label || r.age_group || '—');
+                          const sec = allDates
+                            ? `${fmtDay(r.event_date)} · ${r.event_code} · ${r.event_name}`
+                            : allMode ? `${r.event_code} · ${r.event_name}` : (r.age_group_label || r.age_group || '—');
                           if (sec !== lastSec) {
                             lastSec = sec;
                             out.push(
                               <tr key={`grp-${sec}`} className="bg-slate-100">
-                                <td colSpan={8} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-navy-700">{sec}</td>
+                                <td colSpan={9} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-navy-700">{sec}</td>
                               </tr>
                             );
                           }
                           out.push(
-                        <tr key={r.registration_id} className={r.recorded ? 'bg-emerald-50/40' : 'hover:bg-slate-50'}>
+                        <tr key={r.registration_id} className={r.release_hold ? 'bg-amber-50' : r.recorded ? 'bg-emerald-50/40' : 'hover:bg-slate-50'}>
                           <td className="px-3 py-2">{r.chest_number != null ? <span className="font-mono font-semibold text-navy-800">{r.chest_number}</span> : <span className="text-slate-300">—</span>}</td>
                           <td className="px-3 py-2 font-medium text-slate-800">{r.name}</td>
                           <td className="px-3 py-2 whitespace-nowrap text-slate-600">{r.contact ? <a href={`tel:${r.contact}`} className="text-navy-600">{r.contact}</a> : <span className="text-slate-300">—</span>}</td>
@@ -316,6 +361,12 @@ export default function Videography() {
                             <Button size="sm" variant={r.recorded ? 'primary' : 'outline'} icon={r.recorded ? Check : Circle}
                               loading={busyId === r.registration_id} onClick={() => toggleRecorded(r)}>
                               {r.recorded ? 'Recorded' : 'Mark recorded'}
+                            </Button>
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <Button size="sm" variant={r.release_hold ? 'danger' : 'outline'} icon={r.release_hold ? Lock : Pause}
+                              loading={holdBusy === r.registration_id} onClick={() => toggleHold(r)}>
+                              {r.release_hold ? 'On hold' : 'Hold'}
                             </Button>
                           </td>
                         </tr>

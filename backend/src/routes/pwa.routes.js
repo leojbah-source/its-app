@@ -152,6 +152,7 @@ router.get('/my-videos', async (req, res, next) => {
          LEFT JOIN age_groups ag ON ag.id = r.age_group_id
          LEFT JOIN teams t ON t.id = r.team_id
         WHERE vr.video_url IS NOT NULL
+          AND COALESCE(vr.release_hold, FALSE) = FALSE
           AND ( r.participant_id = $1
                 OR r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $1) )
         ORDER BY e.event_name`,

@@ -192,9 +192,28 @@ router.put('/request/:registration_id/payment-received', requireRole(...markRole
         WHERE registration_id = $2 RETURNING id, payment_received`,
       [received, req.params.registration_id]);
     if (!rows.length) return res.status(404).json({ error: 'Not opted in' });
-    await logAudit(req, { action: received ? 'VIDEO_PAID' : 'VIDEO_UNPAID',
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: received ? 'VIDEO_PAID' : 'VIDEO_UNPAID',
       entity: 'video_requests', entityId: rows[0].id, details: {} });
     res.json({ ok: true, payment_received: rows[0].payment_received });
+  } catch (err) { next(err); }
+});
+
+// ── PUT /api/admin/video/request/:registration_id/release-hold ────────────
+// body: { hold } → withhold this request's video from parents even after global
+// release (used to reconfirm payment before the video is sent).
+router.put('/request/:registration_id/release-hold', requireRole(...markRoles), async (req, res, next) => {
+  try {
+    const hold = req.body.hold === true || req.body.hold === 'true';
+    const { rows } = await pool.query(
+      `UPDATE video_requests SET release_hold = $1, updated_at = now()
+        WHERE registration_id = $2 RETURNING id, release_hold`,
+      [hold, req.params.registration_id]);
+    if (!rows.length) return res.status(404).json({ error: 'Not opted in' });
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: hold ? 'VIDEO_RELEASE_HOLD' : 'VIDEO_RELEASE_UNHOLD',
+      entity: 'video_requests', entityId: rows[0].id, details: {} });
+    res.json({ ok: true, release_hold: rows[0].release_hold });
   } catch (err) { next(err); }
 });
 
@@ -208,7 +227,7 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
 
     const { rows } = await pool.query(
       `SELECT vr.id, vr.registration_id, vr.event_id, vr.age_group_id,
-              vr.amount, vr.payment_method, vr.payment_received, vr.recorded, vr.video_url,
+              vr.amount, vr.payment_method, vr.payment_received, vr.release_hold, vr.recorded, vr.video_url,
               vr.collected_at, vr.recorded_at,
               COALESCE(p.full_name, t.team_name) AS name,
               e.event_code AS event_code, e.event_name AS event_name,
