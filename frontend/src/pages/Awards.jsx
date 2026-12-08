@@ -493,7 +493,7 @@ function TeacherCleanup({ token, onClose }) {
                             className="w-full rounded border border-navy-300 px-2 py-1 text-sm" />
                         ) : <span className="font-medium text-slate-800">{t.teacher_name}{t.spellings > 1 ? <span className="ml-1 text-[10px] text-amber-600">({t.spellings} spellings)</span> : null}</span>}
                       </td>
-                      <td className="px-2 py-1.5 text-center text-slate-500">{t.entries}</td>
+                      <td className="px-2 py-1.5 text-center text-slate-500">{t.entries}{t.registrations > t.entries ? <span className="ml-1 text-[10px] text-slate-400">(of {t.registrations})</span> : null}</td>
                       <td className="px-2 py-1.5 text-center text-slate-500">{num(t.total_points)}</td>
                       <td className="px-2 py-1.5 text-right whitespace-nowrap">
                         {editKey === t.tkey ? (

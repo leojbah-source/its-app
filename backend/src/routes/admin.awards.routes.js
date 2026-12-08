@@ -56,7 +56,8 @@ const teacherAwardSql = (field) => `
 const teacherListSql = (field) => `
   SELECT mode() WITHIN GROUP (ORDER BY btrim(regexp_replace(reg.${field}, '\\s+', ' ', 'g'))) AS teacher_name,
          ${tkey(field)} AS tkey,
-         COUNT(*)::int AS entries,
+         COUNT(*) FILTER (WHERE er.is_finalised)::int AS entries,
+         COUNT(*)::int AS registrations,
          COUNT(DISTINCT btrim(reg.${field}))::int AS spellings,
          ROUND(COALESCE(SUM(er.total_points) FILTER (WHERE er.is_finalised), 0)::numeric, 2) AS total_points
   FROM registrations reg
