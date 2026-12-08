@@ -72,7 +72,11 @@ router.get('/script/:event_id', async (req, res, next) => {
     const { rows: sched } = await pool.query(
       `SELECT to_char(MIN(event_date), 'YYYY-MM-DD') AS date, to_char(MIN(start_time), 'HH24:MI') AS start,
               string_agg(DISTINCT venue, ', ') AS venue
-       FROM schedule WHERE event_id = $1`, [req.params.event_id]);
+       FROM schedule
+       WHERE event_id = $1
+         AND ($2::int IS NULL OR age_groups IS NULL
+              OR (SELECT code FROM age_groups WHERE id = $2) = ANY(string_to_array(replace(age_groups, ' ', ''), ',')))`,
+      [req.params.event_id, ageGroupId]);
     const { rows: yc } = await pool.query(
       `SELECT event_year_label, sponsor_name, sponsors_text, mc_rules_text FROM year_config WHERE is_active = TRUE LIMIT 1`);
     res.json({ event: ev[0], judges, criteria, schedule: sched[0] || {}, year: yc[0] || {} });

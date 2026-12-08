@@ -376,7 +376,11 @@ router.get('/results/pending-publish', requireRole(...mediaRoles), async (req, r
               COUNT(er.registration_id) FILTER (WHERE r.status = 'attended')::int AS with_result,
               COUNT(*) FILTER (WHERE r.status = 'attended' AND er.is_finalised)::int AS finalised,
               COUNT(*) FILTER (WHERE r.status = 'attended' AND er.is_published)::int AS published,
-              to_char((SELECT MIN(s.event_date) FROM schedule s WHERE s.event_id = e.id), 'YYYY-MM-DD') AS event_date
+              to_char(COALESCE(
+                (SELECT MIN(s.event_date) FROM schedule s
+                  WHERE s.event_id = e.id
+                    AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))),
+                (SELECT MIN(s.event_date) FROM schedule s WHERE s.event_id = e.id)), 'YYYY-MM-DD') AS event_date
          FROM registrations r
          JOIN events e ON e.id = r.event_id
          LEFT JOIN categories c ON c.id = e.category_id
@@ -1005,7 +1009,10 @@ router.get('/results/winners-pack', requireRole(...posterRoles), async (req, res
           AND ( ($1::date IS NULL AND $2::date IS NULL)
              OR EXISTS (SELECT 1 FROM schedule s WHERE s.event_id = r.event_id
                         AND ($1::date IS NULL OR s.event_date >= $1)
-                        AND ($2::date IS NULL OR s.event_date <= $2)) )`,
+                        AND ($2::date IS NULL OR s.event_date <= $2)
+                        AND (s.age_groups IS NULL
+                             OR (SELECT code FROM age_groups WHERE id = r.age_group_id)
+                                = ANY(string_to_array(replace(s.age_groups, ' ', ''), ',')))) )`,
       [from, to]);
 
     if (!groups.length)
