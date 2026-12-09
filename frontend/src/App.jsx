@@ -23,6 +23,7 @@ import Judges from './pages/Judges';
 import Assignment from './pages/judging/Assignment';
 import Results from './pages/judging/Results';
 import WinnersPoster from './pages/judging/WinnersPoster';
+import AwardsPoster from './pages/AwardsPoster';
 import MediaResults from './pages/judging/MediaResults';
 import Videography from './pages/judging/Videography';
 import ResultSheet from './pages/judging/ResultSheet';
@@ -171,6 +172,10 @@ export default function App() {
               <Route
                 path="/admin/judging/winners/:eventId/:groupId"
                 element={<ProtectedRoute allowedRoles={['SuperAdmin', 'Chairman', 'Media']}><WinnersPoster /></ProtectedRoute>}
+              />
+              <Route
+                path="/admin/awards/poster"
+                element={<ProtectedRoute allowedRoles={['SuperAdmin', 'Chairman']}><AwardsPoster /></ProtectedRoute>}
               />
               <Route
                 path="/admin/judging/judge-certificates/:eventId"

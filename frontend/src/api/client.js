@@ -117,6 +117,7 @@ export const awardsApi = {
   championshipAudit: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-audit`, { token }),
   participantResults: (token, pid, yearId = 'active') => request(`/api/admin/awards/${yearId}/participant/${pid}`, { token }),
   placementMismatches: (token) => request('/api/admin/results/placement-mismatches', { token }),
+  championshipAwards: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-awards`, { token }),
   trophyCount: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/trophy-count`, { token }),
   trophyCountXlsx: async (token, yearId = 'active') => {
     const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/trophy-count-xlsx`, { headers: { Authorization: `Bearer ${token}` } });

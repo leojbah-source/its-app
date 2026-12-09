@@ -922,6 +922,44 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── GET /api/admin/awards/:year_id/championship-awards ───────────────────────
+// Ordered championship/special award winners (names, scope, points, photo) for
+// the Results Poster. Same order/exclusions as the Awards Excel.
+router.get('/:year_id/championship-awards', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const d = await computeChampionship(yearId);
+    const { rows: yc } = await pool.query(
+      `SELECT event_year_label, its_logo_url FROM year_config WHERE id = $1`, [yearId]);
+    const findC = (arr, pid) => (arr || []).find((x) => x.pid === pid) || null;
+    const awards = [];
+    const push = (label, scope, c, pts) => {
+      if (c) awards.push({ award: label, scope, pid: c.pid, name: c.name, school: c.school || '', points: pts });
+    };
+    const kt = findC(d.kalathilakam.candidates, d.kalathilakam.winner);
+    if (kt) push('Kalathilakam', kt.ag_label || 'Overall', kt, kt.capped_points);
+    const kp = findC(d.kalaprathibha.candidates, d.kalaprathibha.winner);
+    if (kp) push('Kalaprathibha', kp.ag_label || 'Overall', kp, kp.capped_points);
+    for (const g of d.groups) { const c = findC(g.candidates, g.champion); if (c) push('Group Championship', g.ag_label, c, c.points); }
+    for (const r of d.ratna) { const w = findC(r.candidates, r.winner); if (w) push(r.label, 'Overall', w, w.cat_points); }
+    for (const g of d.groups) {
+      const kg = (d.kca_by_group || []).find((k) => k.ag_id === g.ag_id) || {};
+      const sp = findC(g.candidates, g.special) || findC(kg.members, g.special);
+      if (sp) push('KCA Special Group Championship', g.ag_label, sp, sp.points);
+    }
+    const pids = [...new Set(awards.map((a) => a.pid))];
+    const photo = new Map();
+    if (pids.length) {
+      const { rows } = await pool.query(`SELECT id, photo_url FROM participants WHERE id = ANY($1)`, [pids]);
+      for (const r of rows) photo.set(r.id, r.photo_url);
+    }
+    awards.forEach((a) => { a.photo_url = photo.get(a.pid) || null; });
+    res.json({ year_label: yc[0]?.event_year_label || 'ITS', logo_url: yc[0]?.its_logo_url || null, awards });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
+
 
 

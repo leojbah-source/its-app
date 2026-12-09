@@ -4,7 +4,7 @@
 // results. Read-only view + CSV export.
 import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Download, Trophy, School, GraduationCap, Award, ChevronRight, X } from 'lucide-react';
+import { RefreshCw, Download, Trophy, School, GraduationCap, Award, ChevronRight, X, Sparkles } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import ChampionshipAudit from '../components/ChampionshipAudit';
 import PlacementMismatches from '../components/PlacementMismatches';
@@ -113,6 +113,7 @@ export default function Awards() {
         <Button variant="outline" icon={Download} onClick={exportCsv}>Export CSV</Button>
         <Button variant="outline" icon={Trophy} onClick={downloadTrophyXlsx} loading={dlTrophy}>Trophy order (Excel)</Button>
         <Button variant="gold" icon={Award} onClick={downloadAwardsXlsx} loading={dlAwards}>Awards (Excel)</Button>
+        <Button variant="gold" icon={Sparkles} onClick={() => window.open('/admin/awards/poster', '_blank')}>Results Poster</Button>
       </div>
 
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
