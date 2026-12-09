@@ -151,8 +151,10 @@ router.post('/pwa-login', async (req, res, next) => {
     if (!name_prefix || !cpr_suffix) {
       return res.status(400).json({ error: 'name_prefix and cpr_suffix are required' });
     }
-    if (name_prefix.length !== 4 || cpr_suffix.length !== 4) {
-      return res.status(400).json({ error: 'name_prefix must be 4 chars and cpr_suffix must be 4 digits' });
+    const np = String(name_prefix).replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+    const cs = String(cpr_suffix).replace(/\D/g, '');
+    if (np.length !== 4 || cs.length !== 4) {
+      return res.status(400).json({ error: 'Enter the first 4 letters of the name and the last 4 digits of the CPR' });
     }
 
     // Rule #21: match within the ACTIVE year only. name_prefix = first 4 chars of
@@ -162,8 +164,9 @@ router.post('/pwa-login', async (req, res, next) => {
        FROM participants p
        JOIN year_config y ON y.id = p.year_id AND y.is_active = TRUE
        LEFT JOIN age_groups ag ON ag.id = p.age_group_id
-       WHERE LOWER(LEFT(p.full_name, 4)) = LOWER($1) AND RIGHT(p.cpr_number, 4) = $2`,
-      [name_prefix, cpr_suffix]
+       WHERE LOWER(LEFT(regexp_replace(p.full_name, '[^A-Za-z0-9]', '', 'g'), 4)) = $1
+         AND RIGHT(regexp_replace(p.cpr_number, '[^0-9]', '', 'g'), 4) = $2`,
+      [np, cs]
     );
     if (!rows[0]) return res.status(401).json({ error: 'No matching participant found' });
     if (rows.length > 1) {

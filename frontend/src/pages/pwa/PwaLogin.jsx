@@ -13,12 +13,12 @@ export default function PwaLogin() {
   const [namePrefix, setNamePrefix] = useState('');
   const [cprSuffix, setCprSuffix] = useState('');
   const busy = status === 'loading';
-  const valid = namePrefix.trim().length === 4 && /^\d{4}$/.test(cprSuffix);
+  const valid = namePrefix.length === 4 && /^\d{4}$/.test(cprSuffix);
 
   async function submit(e) {
     e.preventDefault();
     if (!valid) return;
-    try { await login(namePrefix.trim(), cprSuffix); navigate('/pwa/me'); } catch { /* error shown */ }
+    try { await login(namePrefix, cprSuffix); navigate('/pwa/me'); } catch { /* error shown */ }
   }
 
   const input = 'w-full rounded-lg border border-slate-300 px-3 py-2.5 text-center text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-navy-300';
@@ -28,12 +28,12 @@ export default function PwaLogin() {
         <div className="mb-6 text-center">
           <BrandMark className="mx-auto mb-3 h-12 w-12 rounded-full" imgClassName="p-1" fallback={UserRound} fallbackSize={22} fallbackBg="bg-navy-600" />
           <h1 className="text-lg font-bold text-navy-800">My Results</h1>
-          <p className="mt-1 text-sm text-slate-500">Enter the first 4 letters of your name and the last 4 digits of your CPR.</p>
+          <p className="mt-1 text-sm text-slate-500">Enter the first 4 letters of your name (ignore spaces — e.g. “Zia Mehar” → ZIAM) and the last 4 digits of your CPR.</p>
         </div>
         <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-600">First 4 letters of name</label>
-            <input value={namePrefix} onChange={(e) => setNamePrefix(e.target.value.slice(0, 4))} maxLength={4} autoCapitalize="characters" placeholder="e.g. ANJA" className={input} />
+            <input value={namePrefix} onChange={(e) => setNamePrefix(e.target.value.replace(/[^A-Za-z]/g, '').slice(0, 4))} maxLength={4} autoCapitalize="characters" placeholder="e.g. ANJA" className={input} />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-600">Last 4 digits of CPR</label>
