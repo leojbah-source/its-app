@@ -107,8 +107,8 @@ export const pwaApi = {
   mySchedule: (token) => request('/api/pwa/my-schedule', { token }),
   myResults: (token) => request('/api/pwa/my-results', { token }),
   myVideos: (token) => request('/api/pwa/my-videos', { token }),
-  removeMyVideo: (token, registration_id, removed) =>
-    request(`/api/pwa/my-videos/${registration_id}/remove`, { method: 'PUT', token, body: { removed } }),
+  removeMyVideo: (token, registration_id) =>
+    request(`/api/pwa/my-videos/${registration_id}/remove`, { method: 'PUT', token }),
 };
 
 // Awards (Chairman/SuperAdmin). yearId may be 'active'.
@@ -116,6 +116,7 @@ export const awardsApi = {
   standings: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/standings`, { token }),
   championshipAudit: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-audit`, { token }),
   participantResults: (token, pid, yearId = 'active') => request(`/api/admin/awards/${yearId}/participant/${pid}`, { token }),
+  placementMismatches: (token) => request('/api/admin/results/placement-mismatches', { token }),
   trophyCount: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/trophy-count`, { token }),
   trophyCountXlsx: async (token, yearId = 'active') => {
     const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/trophy-count-xlsx`, { headers: { Authorization: `Bearer ${token}` } });

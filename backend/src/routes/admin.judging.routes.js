@@ -1312,4 +1312,66 @@ router.computeGroup = computeGroup;
 router.activeCfg = activeCfg;
 router.groupState = groupState;
 
+// ── GET /api/admin/results/placement-mismatches ──────────────────────────────
+// Published individual contests whose STORED published placings differ from the
+// CURRENT prize rule — e.g. a rank-3 child with no stored 3rd, published before
+// the top-3 rule change. Read-only: it computes live and compares, changing
+// nothing. Fix each by Unpublish -> Compute & save -> Publish on the Results screen.
+router.get('/results/placement-mismatches', requireRole(...mediaRoles), async (req, res, next) => {
+  try {
+    const cfg = await activeCfg();
+    if (!cfg) return res.status(400).json({ error: 'No active year' });
+    const { rows: groups } = await pool.query(
+      `SELECT DISTINCT r.event_id, r.age_group_id
+         FROM event_results er JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = r.event_id
+        WHERE e.event_kind = 'individual' AND er.is_published = TRUE`);
+    const out = [];
+    for (const g of groups) {
+      const eventId = Number(g.event_id), ag = Number(g.age_group_id);
+      let data;
+      try { data = await computeGroup(eventId, ag, cfg); } catch { continue; }
+      const { rows: stored } = await pool.query(
+        `SELECT er.registration_id, er.prize_place
+           FROM event_results er JOIN registrations r ON r.id = er.registration_id
+          WHERE r.event_id = $1 AND r.age_group_id = $2 AND er.is_published = TRUE`,
+        [eventId, ag]);
+      const smap = new Map(stored.map((x) => [String(x.registration_id), x.prize_place ?? null]));
+      const diffs = [];
+      for (const rr of (data.results || [])) {
+        const key = String(rr.registration_id);
+        if (!smap.has(key) || rr.is_disqualified) continue;
+        const storedPlace = smap.get(key);
+        const computedPlace = (rr.place >= 1 && rr.place <= 3) ? rr.place : null;
+        if (storedPlace !== computedPlace) {
+          diffs.push({ registration_id: rr.registration_id, chest_number: rr.chest_number,
+            stored: storedPlace, computed: computedPlace });
+        }
+      }
+      if (!diffs.length) continue;
+      const { rows: meta } = await pool.query(
+        `SELECT e.event_code, e.event_name, c.name AS category_name,
+                COALESCE(ag.label, ag.code) AS age_group_label
+           FROM events e LEFT JOIN categories c ON c.id = e.category_id
+           LEFT JOIN age_groups ag ON ag.id = $2 WHERE e.id = $1`, [eventId, ag]);
+      const regIds = diffs.map((d) => d.registration_id);
+      const { rows: names } = await pool.query(
+        `SELECT r.id, COALESCE(p.full_name, t.team_name) AS name
+           FROM registrations r LEFT JOIN participants p ON p.id = r.participant_id
+           LEFT JOIN teams t ON t.id = r.team_id WHERE r.id = ANY($1)`, [regIds]);
+      const nmap = new Map(names.map((x) => [String(x.id), x.name]));
+      out.push({
+        event_id: eventId, age_group_id: ag,
+        event_code: meta[0]?.event_code, event_name: meta[0]?.event_name,
+        category_name: meta[0]?.category_name, age_group_label: meta[0]?.age_group_label,
+        mismatches: diffs.map((d) => ({ ...d, name: nmap.get(String(d.registration_id)) || '' })),
+      });
+    }
+    out.sort((a, b) => (a.event_code || '').localeCompare(b.event_code || '')
+      || (a.age_group_label || '').localeCompare(b.age_group_label || ''));
+    res.json({ count: out.length, groups: out });
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
+

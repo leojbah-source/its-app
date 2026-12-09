@@ -19,6 +19,7 @@ export default function MyPortal() {
   const [videos, setVideos] = useState([]);
   const [err, setErr] = useState('');
   const [showRank, setShowRank] = useState(false);
+  const [vidNote, setVidNote] = useState('');
 
   useEffect(() => {
     pwaApi.myResults(token).then(setResults).catch((e) => setErr(e.message));
@@ -26,10 +27,11 @@ export default function MyPortal() {
     pwaApi.myVideos(token).then(setVideos).catch(() => {});
   }, [token]);
 
-  async function toggleRemove(v, removed) {
-    if (removed && !window.confirm('Remove this video from your page? Others will no longer be able to open it. You can restore it anytime.')) return;
+  async function removeVideo(v) {
+    if (!window.confirm('Remove this video from your page? It will be hidden from everyone and only the organisers can show it again.')) return;
     try {
-      await pwaApi.removeMyVideo(token, v.registration_id, removed);
+      await pwaApi.removeMyVideo(token, v.registration_id);
+      setVidNote('Video hidden. Contact the organisers if you want it shown again.');
       pwaApi.myVideos(token).then(setVideos).catch(() => {});
     } catch (e) { setErr(e.message); }
   }
@@ -118,24 +120,16 @@ export default function MyPortal() {
         {videos.length > 0 && (
           <>
             <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-navy-800"><Video size={15} /> My videos</h2>
-            <p className="mb-2 text-[11px] text-slate-400">Tap <b>Remove</b> to hide a video from this page so others can’t open it. You can restore it anytime.</p>
+            <p className="mb-2 text-[11px] text-slate-400">Tap <b>Remove</b> to hide a video from this page so others can’t open it. Only the organisers can show it again.</p>
+            {vidNote && <p className="mb-2 rounded-lg bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-700">{vidNote}</p>}
             <div className="mb-5 overflow-hidden rounded-xl border border-slate-200 bg-white">
               <ul className="divide-y divide-slate-100">
                 {videos.map((v, i) => (
                   <li key={v.registration_id ?? i} className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="text-sm font-medium text-slate-800">{v.event_name}{v.is_team && v.team_name ? <span className="block text-[11px] text-slate-500">Team: {v.team_name}</span> : (v.age_group ? <span className="block text-[11px] text-slate-400">{v.age_group}</span> : null)}</span>
                     <div className="flex shrink-0 items-center gap-2">
-                      {v.parent_removed ? (
-                        <>
-                          <span className="text-[11px] text-amber-600">Removed</span>
-                          <button onClick={() => toggleRemove(v, false)} className="text-xs font-semibold text-navy-600 underline">Restore</button>
-                        </>
-                      ) : (
-                        <>
-                          <a href={v.video_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-navy-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-700"><Download size={13} /> Download</a>
-                          <button onClick={() => toggleRemove(v, true)} className="text-[11px] text-slate-500 underline">Remove</button>
-                        </>
-                      )}
+                      <a href={v.video_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-navy-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-navy-700"><Download size={13} /> Download</a>
+                      <button onClick={() => removeVideo(v)} className="text-[11px] text-slate-500 underline">Remove</button>
                     </div>
                   </li>
                 ))}

@@ -206,7 +206,9 @@ router.put('/request/:registration_id/release-hold', requireRole(...markRoles), 
   try {
     const hold = req.body.hold === true || req.body.hold === 'true';
     const { rows } = await pool.query(
-      `UPDATE video_requests SET release_hold = $1, updated_at = now()
+      `UPDATE video_requests SET release_hold = $1,
+              parent_removed = CASE WHEN $1 THEN parent_removed ELSE FALSE END,
+              updated_at = now()
         WHERE registration_id = $2 RETURNING id, release_hold`,
       [hold, req.params.registration_id]);
     if (!rows.length) return res.status(404).json({ error: 'Not opted in' });
@@ -227,7 +229,7 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
 
     const { rows } = await pool.query(
       `SELECT vr.id, vr.registration_id, vr.event_id, vr.age_group_id,
-              vr.amount, vr.payment_method, vr.payment_received, vr.release_hold, vr.recorded, vr.video_url,
+              vr.amount, vr.payment_method, vr.payment_received, vr.release_hold, vr.parent_removed, vr.recorded, vr.video_url,
               vr.collected_at, vr.recorded_at,
               COALESCE(p.full_name, t.team_name) AS name,
               e.event_code AS event_code, e.event_name AS event_name,

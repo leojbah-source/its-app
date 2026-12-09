@@ -143,9 +143,7 @@ router.get('/my-results', async (req, res, next) => {
 router.get('/my-videos', async (req, res, next) => {
   try {
     const { rows } = await pool.query(
-      `SELECT vr.registration_id, e.event_name, ag.label AS age_group,
-              CASE WHEN vr.parent_removed THEN NULL ELSE vr.video_url END AS video_url,
-              vr.parent_removed,
+      `SELECT vr.registration_id, e.event_name, ag.label AS age_group, vr.video_url,
               (e.event_kind = 'team') AS is_team, t.team_name
          FROM video_requests vr
          JOIN registrations r ON r.id = vr.registration_id
@@ -163,24 +161,25 @@ router.get('/my-videos', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// PUT /api/pwa/my-videos/:registration_id/remove { removed } — a parent hides or
-// restores their own child's video (or a team the child is in) from the portal.
+// PUT /api/pwa/my-videos/:registration_id/remove — a parent asks to hide their own
+// child's video (or a team the child is in). This puts the request on the SAME admin
+// hold the organisers control (release_hold), with a parent-requested marker, so it
+// cannot be undone from the weak PWA login — only the organisers can restore it.
 router.put('/my-videos/:registration_id/remove', async (req, res, next) => {
   try {
-    const removed = req.body.removed === true || req.body.removed === 'true';
     const regId = parseInt(req.params.registration_id, 10);
     const pid = req.user.participantId;
     if (!regId) return res.status(400).json({ error: 'Bad request' });
     const { rows } = await pool.query(
-      `UPDATE video_requests vr SET parent_removed = $1, updated_at = now()
+      `UPDATE video_requests vr SET release_hold = TRUE, parent_removed = TRUE, updated_at = now()
          FROM registrations r
-        WHERE r.id = vr.registration_id AND vr.registration_id = $2
-          AND ( r.participant_id = $3
-                OR r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $3) )
-       RETURNING vr.id, vr.parent_removed`,
-      [removed, regId, pid]);
+        WHERE r.id = vr.registration_id AND vr.registration_id = $1
+          AND ( r.participant_id = $2
+                OR r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $2) )
+       RETURNING vr.id`,
+      [regId, pid]);
     if (!rows.length) return res.status(404).json({ error: 'Video not found for this participant' });
-    res.json({ ok: true, parent_removed: rows[0].parent_removed });
+    res.json({ ok: true, removed: true });
   } catch (err) { next(err); }
 });
 

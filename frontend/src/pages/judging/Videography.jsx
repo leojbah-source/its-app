@@ -380,6 +380,7 @@ export default function Videography() {
                               loading={holdBusy === r.registration_id} onClick={() => toggleHold(r)}>
                               {r.release_hold ? 'On hold' : 'Hold'}
                             </Button>
+                            {r.parent_removed && <span className="block text-[10px] text-amber-600">parent requested</span>}
                           </td>
                         </tr>
                           );
