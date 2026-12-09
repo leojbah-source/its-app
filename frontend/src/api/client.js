@@ -107,6 +107,8 @@ export const pwaApi = {
   mySchedule: (token) => request('/api/pwa/my-schedule', { token }),
   myResults: (token) => request('/api/pwa/my-results', { token }),
   myVideos: (token) => request('/api/pwa/my-videos', { token }),
+  removeMyVideo: (token, registration_id, removed) =>
+    request(`/api/pwa/my-videos/${registration_id}/remove`, { method: 'PUT', token, body: { removed } }),
 };
 
 // Awards (Chairman/SuperAdmin). yearId may be 'active'.

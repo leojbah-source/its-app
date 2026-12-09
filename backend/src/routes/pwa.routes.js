@@ -143,7 +143,9 @@ router.get('/my-results', async (req, res, next) => {
 router.get('/my-videos', async (req, res, next) => {
   try {
     const { rows } = await pool.query(
-      `SELECT e.event_name, ag.label AS age_group, vr.video_url,
+      `SELECT vr.registration_id, e.event_name, ag.label AS age_group,
+              CASE WHEN vr.parent_removed THEN NULL ELSE vr.video_url END AS video_url,
+              vr.parent_removed,
               (e.event_kind = 'team') AS is_team, t.team_name
          FROM video_requests vr
          JOIN registrations r ON r.id = vr.registration_id
@@ -158,6 +160,27 @@ router.get('/my-videos', async (req, res, next) => {
         ORDER BY e.event_name`,
       [req.user.participantId]);
     res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// PUT /api/pwa/my-videos/:registration_id/remove { removed } — a parent hides or
+// restores their own child's video (or a team the child is in) from the portal.
+router.put('/my-videos/:registration_id/remove', async (req, res, next) => {
+  try {
+    const removed = req.body.removed === true || req.body.removed === 'true';
+    const regId = parseInt(req.params.registration_id, 10);
+    const pid = req.user.participantId;
+    if (!regId) return res.status(400).json({ error: 'Bad request' });
+    const { rows } = await pool.query(
+      `UPDATE video_requests vr SET parent_removed = $1, updated_at = now()
+         FROM registrations r
+        WHERE r.id = vr.registration_id AND vr.registration_id = $2
+          AND ( r.participant_id = $3
+                OR r.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.participant_id = $3) )
+       RETURNING vr.id, vr.parent_removed`,
+      [removed, regId, pid]);
+    if (!rows.length) return res.status(404).json({ error: 'Video not found for this participant' });
+    res.json({ ok: true, parent_removed: rows[0].parent_removed });
   } catch (err) { next(err); }
 });
 
