@@ -931,7 +931,7 @@ router.get('/:year_id/championship-awards', async (req, res, next) => {
     if (!yearId) return res.status(400).json({ error: 'No active year' });
     const d = await computeChampionship(yearId);
     const { rows: yc } = await pool.query(
-      `SELECT event_year_label, its_logo_url FROM year_config WHERE id = $1`, [yearId]);
+      `SELECT event_year_label, its_logo_url, kca_logo_url, sponsor_logo_url FROM year_config WHERE id = $1`, [yearId]);
     const findC = (arr, pid) => (arr || []).find((x) => x.pid === pid) || null;
     const awards = [];
     const push = (label, scope, c, pts) => {
@@ -955,7 +955,9 @@ router.get('/:year_id/championship-awards', async (req, res, next) => {
       for (const r of rows) photo.set(r.id, r.photo_url);
     }
     awards.forEach((a) => { a.photo_url = photo.get(a.pid) || null; });
-    res.json({ year_label: yc[0]?.event_year_label || 'ITS', logo_url: yc[0]?.its_logo_url || null, awards });
+    res.json({ year_label: yc[0]?.event_year_label || 'ITS',
+      its_logo_url: yc[0]?.its_logo_url || null, kca_logo_url: yc[0]?.kca_logo_url || null,
+      sponsor_logo_url: yc[0]?.sponsor_logo_url || null, awards });
   } catch (err) { next(err); }
 });
 
