@@ -123,6 +123,11 @@ export const awardsApi = {
     if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
     return res.blob();
   },
+  championshipXlsx: async (token, yearId = 'active') => {
+    const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/championship-xlsx`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
+    return res.blob();
+  },
   exportCsv: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/export`, { token }),
   teacherEntries: (token, yearId, teacher, category) =>
     request(`/api/admin/awards/${yearId}/teacher-entries${qs({ teacher, category })}`, { token }),

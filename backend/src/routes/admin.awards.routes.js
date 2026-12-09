@@ -534,11 +534,7 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
 // Team-event points are NOT added to championship totals (§4); team
 // participation and team A/B grade are used only as qualifiers.
 // ---------------------------------------------------------------------------
-router.get('/:year_id/championship-audit', async (req, res, next) => {
-  try {
-    const yearId = await resolveYearId(req.params.year_id);
-    if (!yearId) return res.status(400).json({ error: 'No active year' });
-
+async function computeChampionship(yearId) {
     const { rows: ycRows } = await pool.query(
       `SELECT member_subscription_upto FROM year_config WHERE id = $1`, [yearId]);
     const requiredUpto = ycRows[0]?.member_subscription_upto || null;
@@ -730,7 +726,7 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
       return { key: rn.key, label: rn.label, winner: q[0] ? q[0].pid : null, candidates: cands.filter(c => keep.has(c.pid)) };
     });
 
-    res.json({
+    return {
       year_id: yearId,
       note: 'Computed from FINALISED individual results + team participation. Team-event points are excluded from championship totals (rule §4); team participation and team A/B grade are used only as qualifiers. Group Championship and Special Group Championship use full individual points; Kalathilakam/Kalaprathibha use points capped at the best 6 results per category (§5.5.5).',
       data_caveats: {
@@ -739,7 +735,14 @@ router.get('/:year_id/championship-audit', async (req, res, next) => {
       },
       required_subscription_upto: requiredUpto,
       groups, kca_by_group, kalathilakam, kalaprathibha, ratna,
-    });
+    };
+}
+
+router.get('/:year_id/championship-audit', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    res.json(await computeChampionship(yearId));
   } catch (err) { next(err); }
 });
 
@@ -789,5 +792,113 @@ router.get('/:year_id/participant/:pid', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── GET /api/admin/awards/:year_id/championship-xlsx ──────────────────────────
+// Final Awards workbook: Sheet 1 = every championship/special award with the
+// winner's name, school and points (NO school or teacher awards); Sheet 2 = each
+// winner's individual trophy details (the events they placed 1st/2nd/3rd in).
+router.get('/:year_id/championship-xlsx', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const d = await computeChampionship(yearId);
+    const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
+    const yearLabel = yc[0] && yc[0].event_year_label ? yc[0].event_year_label : 'ITS';
+
+    const findC = (arr, pid) => (arr || []).find((x) => x.pid === pid) || null;
+    const placeLabel = (n) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : '');
+    const awardRows = [];
+    const winners = new Map(); // pid -> { name, school, awards: [] }
+    const addWinner = (c, label) => {
+      if (!c) return;
+      if (!winners.has(c.pid)) winners.set(c.pid, { name: c.name, school: c.school || '', awards: [] });
+      winners.get(c.pid).awards.push(label);
+    };
+
+    for (const g of d.groups) {
+      const champ = findC(g.candidates, g.champion);
+      if (champ) { awardRows.push(['Group Championship', g.ag_label, champ.name, champ.school || '', champ.points]); addWinner(champ, `Group Championship (${g.ag_label})`); }
+      const kg = (d.kca_by_group || []).find((k) => k.ag_id === g.ag_id) || {};
+      const special = findC(g.candidates, g.special) || findC(kg.members, g.special);
+      if (special) { awardRows.push(['KCA Special Group Championship', g.ag_label, special.name, special.school || '', special.points]); addWinner(special, `KCA Special (${g.ag_label})`); }
+    }
+    const kt = findC(d.kalathilakam.candidates, d.kalathilakam.winner);
+    if (kt) { awardRows.push(['Kalathilakam (top Girl)', 'Overall', kt.name, kt.school || '', kt.capped_points]); addWinner(kt, 'Kalathilakam'); }
+    const kp = findC(d.kalaprathibha.candidates, d.kalaprathibha.winner);
+    if (kp) { awardRows.push(['Kalaprathibha (top Boy)', 'Overall', kp.name, kp.school || '', kp.capped_points]); addWinner(kp, 'Kalaprathibha'); }
+    for (const r of d.ratna) {
+      const w = findC(r.candidates, r.winner);
+      if (w) { awardRows.push([r.label, 'Overall', w.name, w.school || '', w.cat_points]); addWinner(w, r.label); }
+    }
+
+    // Per-winner individual trophies (placed 1st/2nd/3rd), from finalised results.
+    const pids = [...winners.keys()];
+    const byPid = new Map();
+    if (pids.length) {
+      const { rows: tr } = await pool.query(
+        `SELECT r.participant_id AS pid, e.event_code, e.event_name, c.name AS category,
+                ag.label AS age_group, er.prize_place, er.grade,
+                (er.rank_points + er.grade_points)::float AS points
+           FROM event_results er
+           JOIN registrations r ON r.id = er.registration_id
+           JOIN events e ON e.id = er.event_id
+           LEFT JOIN categories c ON c.id = e.category_id
+           LEFT JOIN age_groups ag ON ag.id = r.age_group_id
+          WHERE r.participant_id = ANY($1) AND er.is_finalised = TRUE
+            AND e.event_kind = 'individual' AND er.prize_place IN (1,2,3)
+            AND COALESCE(er.is_disqualified, FALSE) = FALSE
+          ORDER BY r.participant_id, c.sort_order NULLS LAST, e.event_code`, [pids]);
+      for (const r of tr) { if (!byPid.has(r.pid)) byPid.set(r.pid, []); byPid.get(r.pid).push(r); }
+    }
+
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
+
+    const ws = wb.addWorksheet('Awards');
+    ws.mergeCells('A1:E1');
+    ws.getCell('A1').value = `Championship & Special Awards — ${yearLabel}`;
+    ws.getCell('A1').font = { bold: true, size: 14 };
+    ws.addRow([]);
+    const h = ws.addRow(['Award', 'Group / Scope', 'Winner', 'School', 'Points']);
+    h.font = { bold: true };
+    h.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+    awardRows.forEach((r) => ws.addRow(r));
+    ws.columns = [{ width: 34 }, { width: 16 }, { width: 28 }, { width: 28 }, { width: 10 }];
+    ws.getColumn(5).numFmt = '0.0';
+    ws.views = [{ state: 'frozen', ySplit: 3 }];
+
+    const wt = wb.addWorksheet('Winner trophy details');
+    wt.columns = [
+      { header: 'Winner', key: 'w', width: 26 },
+      { header: 'Awards won', key: 'aw', width: 34 },
+      { header: 'Group', key: 'g', width: 9 },
+      { header: 'Event', key: 'ev', width: 30 },
+      { header: 'Category', key: 'cat', width: 24 },
+      { header: 'Prize', key: 'pz', width: 7 },
+      { header: 'Grade', key: 'gr', width: 7 },
+      { header: 'Points', key: 'pts', width: 8 },
+    ];
+    for (const [pid, w] of winners) {
+      const rows = byPid.get(pid) || [];
+      const awStr = w.awards.join('; ');
+      if (!rows.length) { wt.addRow({ w: w.name, aw: awStr }); continue; }
+      rows.forEach((r, i) => wt.addRow({
+        w: i === 0 ? w.name : '', aw: i === 0 ? awStr : '',
+        g: r.age_group || '', ev: `${r.event_code} ${r.event_name}`,
+        cat: String(r.category || '').replace(/ *\(.*\)/, ''),
+        pz: placeLabel(r.prize_place), gr: r.grade || '', pts: r.points }));
+    }
+    wt.getRow(1).font = { bold: true };
+    wt.getColumn('pts').numFmt = '0.0';
+    wt.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const buf = await wb.xlsx.writeBuffer();
+    const label = String(yearLabel).replace(/[^A-Za-z0-9]+/g, '-');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="awards-${label}.xlsx"`);
+    res.send(Buffer.from(buf));
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
+
 

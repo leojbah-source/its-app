@@ -82,6 +82,20 @@ export default function Awards() {
     finally { setDlTrophy(false); }
   }
 
+  const [dlAwards, setDlAwards] = useState(false);
+  async function downloadAwardsXlsx() {
+    setDlAwards(true); setFlash('');
+    try {
+      const blob = await awardsApi.championshipXlsx(token, 'active');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'awards.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setFlash(e.message || 'Could not generate the awards sheet.'); }
+    finally { setDlAwards(false); }
+  }
+
   const num = (v) => Number(v || 0).toFixed(1);
 
   const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -98,6 +112,7 @@ export default function Awards() {
         <Button variant="outline" icon={Award} onClick={() => navigate('/admin/awards/certificates')}>Certificates</Button>
         <Button variant="outline" icon={Download} onClick={exportCsv}>Export CSV</Button>
         <Button variant="outline" icon={Trophy} onClick={downloadTrophyXlsx} loading={dlTrophy}>Trophy order (Excel)</Button>
+        <Button variant="gold" icon={Award} onClick={downloadAwardsXlsx} loading={dlAwards}>Awards (Excel)</Button>
       </div>
 
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
