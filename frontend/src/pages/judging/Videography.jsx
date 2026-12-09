@@ -5,7 +5,7 @@
 // during the event appear without a manual reload. A CSV export gives the
 // videographer a prep sheet of everyone who opted, by date and event.
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { Video, RefreshCw, Download, Check, Circle, Lock, Unlock, Pause } from 'lucide-react';
+import { Video, RefreshCw, Download, Check, Circle, Lock, Unlock, Pause, Search } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { Card, Badge } from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -36,6 +36,7 @@ export default function Videography() {
   const [holdBusy, setHoldBusy] = useState(null);
   const [methodFilter, setMethodFilter] = useState('');
   const [linkFilter, setLinkFilter] = useState('');
+  const [nameQuery, setNameQuery] = useState('');
   const [flash, setFlash] = useState('');
   const [lastSync, setLastSync] = useState(null);
   const pollRef = useRef(null);
@@ -111,8 +112,10 @@ export default function Videography() {
     if (methodFilter) v = v.filter((r) => r.payment_method === methodFilter);
     if (linkFilter === 'saved') v = v.filter((r) => !!r.video_url);
     else if (linkFilter === 'unsaved') v = v.filter((r) => !r.video_url);
+    const q = nameQuery.trim().toLowerCase();
+    if (q) v = v.filter((r) => String(r.name || '').toLowerCase().includes(q));
     return v;
-  }, [scheduledRows, groupFilter, methodFilter, linkFilter]);
+  }, [scheduledRows, groupFilter, methodFilter, linkFilter, nameQuery]);
   const counts = useMemo(() => ({
     total: visible.length,
     recorded: visible.filter((r) => r.recorded).length,
@@ -276,6 +279,15 @@ export default function Videography() {
               <option value="saved">Link saved</option>
               <option value="unsaved">No link</option>
             </select>
+          </div>
+          <div className="min-w-[180px]">
+            <label className="block text-[11px] font-medium uppercase tracking-wide text-slate-400">Search name</label>
+            <div className="relative mt-1">
+              <Search size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input value={nameQuery} onChange={(e) => setNameQuery(e.target.value)} placeholder="name or team…"
+                className={`${sel} w-full pl-7`} />
+              {nameQuery && <button type="button" onClick={() => setNameQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">×</button>}
+            </div>
           </div>
           <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => load()}>Refresh</Button>
           <Button variant="gold" size="sm" icon={Download} onClick={downloadCsv}>Download all (CSV)</Button>
