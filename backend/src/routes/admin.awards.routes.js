@@ -636,6 +636,24 @@ async function computeChampionship(yearId) {
     const byPoints = (a, b) => b.points - a.points || b.firsts - a.firsts || b.seconds - a.seconds || b.thirds - a.thirds || a.name.localeCompare(b.name);
     const byCapped = (a, b) => b.capped_points - a.capped_points || b.firsts - a.firsts || b.seconds - a.seconds || b.thirds - a.thirds || a.name.localeCompare(b.name);
 
+    // §5.5 Kalathilakam (girl) / §5.6 Kalaprathibha (boy) — computed FIRST because they
+    // outrank the Group Championship (§5.6.1).
+    const indivQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.ab;
+    const mkTop = (gender) => {
+      const poolG = list.filter(p => p.gender === gender);
+      const q = poolG.filter(indivQual).sort(byCapped);
+      const top = poolG.slice().sort(byCapped).slice(0, 15);
+      const keep = new Set([...q.map(p => p.pid), ...top.map(p => p.pid)]);
+      return {
+        winner: q[0] ? q[0].pid : null,
+        candidates: poolG.filter(p => keep.has(p.pid)).sort(byCapped).map(p => ({ ...p, qualifies: indivQual(p),
+          fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.ab && 'no A/B grade in a team event' ].filter(Boolean) })),
+      };
+    };
+    const kalathilakam = mkTop('F');
+    const kalaprathibha = mkTop('M');
+    const topAwardWinners = new Set([kalathilakam.winner, kalaprathibha.winner].filter(Boolean));
+
     // §5.3 Group Championship (one per age group) + §5.4 KCA Special
     const groupQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.participated;
     const ags = new Map();
@@ -647,7 +665,9 @@ async function computeChampionship(yearId) {
     for (const g of groups) {
       g.all.sort(byPoints);
       const q = g.all.filter(groupQual).sort(byPoints);
-      const champ = q[0] || null;
+      // §5.6.1 — the Kalathilakam/Kalaprathibha winner cannot also take the Group
+      // Championship; it passes to the next qualifier in the group.
+      const champ = q.find((p) => !topAwardWinners.has(p.pid)) || null;
       g.champion = champ ? champ.pid : null;
       g.qualified = q.map(p => p.pid);
       let special = null;
@@ -660,6 +680,7 @@ async function computeChampionship(yearId) {
       const keep = new Set([...g.qualified, ...g.all.slice(0, 12).map(p => p.pid)]);
       if (special) keep.add(special);
       g.candidates = g.all.filter(p => keep.has(p.pid)).map(p => ({ ...p, qualifies: groupQual(p),
+        top_award: kalathilakam.winner === p.pid ? 'Kalathilakam' : kalaprathibha.winner === p.pid ? 'Kalaprathibha' : null,
         fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.participated && 'no team event' ].filter(Boolean) }));
       delete g.all;
     }
@@ -685,22 +706,6 @@ async function computeChampionship(yearId) {
         })),
       };
     });
-
-    // §5.5 Kalathilakam (girl) / §5.6 Kalaprathibha (boy)
-    const indivQual = (p) => p.firsts >= 1 && p.a_grades >= 1 && p.cat_prize_count >= 3 && p.team.ab;
-    const mkTop = (gender) => {
-      const poolG = list.filter(p => p.gender === gender);
-      const q = poolG.filter(indivQual).sort(byCapped);
-      const top = poolG.slice().sort(byCapped).slice(0, 15);
-      const keep = new Set([...q.map(p => p.pid), ...top.map(p => p.pid)]);
-      return {
-        winner: q[0] ? q[0].pid : null,
-        candidates: poolG.filter(p => keep.has(p.pid)).sort(byCapped).map(p => ({ ...p, qualifies: indivQual(p),
-          fail: [ p.firsts < 1 && 'no 1st', p.a_grades < 1 && 'no A grade', p.cat_prize_count < 3 && 'prizes in <3 categories', !p.team.ab && 'no A/B grade in a team event' ].filter(Boolean) })),
-      };
-    };
-    const kalathilakam = mkTop('F');
-    const kalaprathibha = mkTop('M');
 
     // §5.7 Special (Ratna) awards per category
     const RATNA = [
@@ -810,28 +815,44 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
     const winners = new Map(); // pid -> { name, school, awards: [] }
     const addWinner = (c, label) => {
       if (!c) return;
-      if (!winners.has(c.pid)) winners.set(c.pid, { name: c.name, school: c.school || '', awards: [] });
+      if (!winners.has(c.pid)) winners.set(c.pid, { pid: c.pid, name: c.name, school: c.school || '', awards: [] });
       winners.get(c.pid).awards.push(label);
     };
 
+    // 1) Kalathilakam & Kalaprathibha (top-most awards).
+    const kt = findC(d.kalathilakam.candidates, d.kalathilakam.winner);
+    if (kt) { awardRows.push(['Kalathilakam (top Girl)', kt.ag_label || 'Overall', kt.name, kt.school || '', kt.capped_points, kt.pid]); addWinner(kt, 'Kalathilakam'); }
+    const kp = findC(d.kalaprathibha.candidates, d.kalaprathibha.winner);
+    if (kp) { awardRows.push(['Kalaprathibha (top Boy)', kp.ag_label || 'Overall', kp.name, kp.school || '', kp.capped_points, kp.pid]); addWinner(kp, 'Kalaprathibha'); }
+    // 2) Group Championship (per age group; Kalathilakam/Kalaprathibha already excluded).
     for (const g of d.groups) {
       const champ = findC(g.candidates, g.champion);
-      if (champ) { awardRows.push(['Group Championship', g.ag_label, champ.name, champ.school || '', champ.points]); addWinner(champ, `Group Championship (${g.ag_label})`); }
-      const kg = (d.kca_by_group || []).find((k) => k.ag_id === g.ag_id) || {};
-      const special = findC(g.candidates, g.special) || findC(kg.members, g.special);
-      if (special) { awardRows.push(['KCA Special Group Championship', g.ag_label, special.name, special.school || '', special.points]); addWinner(special, `KCA Special (${g.ag_label})`); }
+      if (champ) { awardRows.push(['Group Championship', g.ag_label, champ.name, champ.school || '', champ.points, champ.pid]); addWinner(champ, `Group Championship (${g.ag_label})`); }
     }
-    const kt = findC(d.kalathilakam.candidates, d.kalathilakam.winner);
-    if (kt) { awardRows.push(['Kalathilakam (top Girl)', 'Overall', kt.name, kt.school || '', kt.capped_points]); addWinner(kt, 'Kalathilakam'); }
-    const kp = findC(d.kalaprathibha.candidates, d.kalaprathibha.winner);
-    if (kp) { awardRows.push(['Kalaprathibha (top Boy)', 'Overall', kp.name, kp.school || '', kp.capped_points]); addWinner(kp, 'Kalaprathibha'); }
+    // 3) Ratna awards.
     for (const r of d.ratna) {
       const w = findC(r.candidates, r.winner);
-      if (w) { awardRows.push([r.label, 'Overall', w.name, w.school || '', w.cat_points]); addWinner(w, r.label); }
+      if (w) { awardRows.push([r.label, 'Overall', w.name, w.school || '', w.cat_points, w.pid]); addWinner(w, r.label); }
+    }
+    // 4) KCA Special Group Championship (only where the group champion is not a KCA member).
+    for (const g of d.groups) {
+      const kg = (d.kca_by_group || []).find((k) => k.ag_id === g.ag_id) || {};
+      const special = findC(g.candidates, g.special) || findC(kg.members, g.special);
+      if (special) { awardRows.push(['KCA Special Group Championship', g.ag_label, special.name, special.school || '', special.points, special.pid]); addWinner(special, `KCA Special (${g.ag_label})`); }
     }
 
-    // Per-winner individual trophies (placed 1st/2nd/3rd), from finalised results.
+    // Contact number for each winner (guardian phone, else parent account phone/WhatsApp).
     const pids = [...winners.keys()];
+    const contactMap = new Map();
+    if (pids.length) {
+      const { rows: cc } = await pool.query(
+        `SELECT p.id AS pid,
+                COALESCE(NULLIF(p.guardian_phone,''), NULLIF(u.phone,''), NULLIF(u.whatsapp_number,'')) AS contact
+           FROM participants p LEFT JOIN users u ON u.id = p.created_by
+          WHERE p.id = ANY($1)`, [pids]);
+      for (const r of cc) contactMap.set(r.pid, r.contact || '');
+    }
+    // Per-winner individual trophies (placed 1st/2nd/3rd), from finalised results.
     const byPid = new Map();
     if (pids.length) {
       const { rows: tr } = await pool.query(
@@ -858,17 +879,19 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
     ws.getCell('A1').value = `Championship & Special Awards — ${yearLabel}`;
     ws.getCell('A1').font = { bold: true, size: 14 };
     ws.addRow([]);
-    const h = ws.addRow(['Award', 'Group / Scope', 'Winner', 'School', 'Points']);
+    const h = ws.addRow(['Award', 'Group / Scope', 'Winner', 'School', 'Contact', 'Points']);
     h.font = { bold: true };
     h.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
-    awardRows.forEach((r) => ws.addRow(r));
-    ws.columns = [{ width: 34 }, { width: 16 }, { width: 28 }, { width: 28 }, { width: 10 }];
-    ws.getColumn(5).numFmt = '0.0';
+    // contact sits between School and Points; winners map keyed by pid order matches awardRows.
+    awardRows.forEach((r) => ws.addRow([r[0], r[1], r[2], r[3], contactMap.get(r[5]) || '', r[4]]));
+    ws.columns = [{ width: 34 }, { width: 14 }, { width: 26 }, { width: 26 }, { width: 14 }, { width: 10 }];
+    ws.getColumn(6).numFmt = '0.0';
     ws.views = [{ state: 'frozen', ySplit: 3 }];
 
     const wt = wb.addWorksheet('Winner trophy details');
     wt.columns = [
       { header: 'Winner', key: 'w', width: 26 },
+      { header: 'Contact', key: 'ct', width: 14 },
       { header: 'Awards won', key: 'aw', width: 34 },
       { header: 'Group', key: 'g', width: 9 },
       { header: 'Event', key: 'ev', width: 30 },
@@ -880,9 +903,9 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
     for (const [pid, w] of winners) {
       const rows = byPid.get(pid) || [];
       const awStr = w.awards.join('; ');
-      if (!rows.length) { wt.addRow({ w: w.name, aw: awStr }); continue; }
+      if (!rows.length) { wt.addRow({ w: w.name, ct: contactMap.get(pid) || '', aw: awStr }); continue; }
       rows.forEach((r, i) => wt.addRow({
-        w: i === 0 ? w.name : '', aw: i === 0 ? awStr : '',
+        w: i === 0 ? w.name : '', ct: i === 0 ? (contactMap.get(pid) || '') : '', aw: i === 0 ? awStr : '',
         g: r.age_group || '', ev: `${r.event_code} ${r.event_name}`,
         cat: String(r.category || '').replace(/ *\(.*\)/, ''),
         pz: placeLabel(r.prize_place), gr: r.grade || '', pts: r.points }));

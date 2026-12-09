@@ -171,6 +171,7 @@ function GroupTable({ g, onPick }) {
                     {isChamp && <Trophy size={13} className="mr-1 inline text-gold-600" />}
                     <Name c={c} onPick={onPick} bold={isChamp} />
                     {c.member && <Badge tone="navy" className="ml-1">KCA</Badge>}
+                    {c.top_award && <Badge tone="gold" className="ml-1">{c.top_award}</Badge>}
                   </Td>
                   <Td className="text-right tabular-nums">{c.points}</Td>
                   <Td className="text-center tabular-nums">{c.firsts}</Td>
