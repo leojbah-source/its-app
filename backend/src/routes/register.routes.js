@@ -1264,13 +1264,9 @@ router.put('/participant/:id/teacher', authenticate, async (req, res, next) => {
     if (!['dance', 'music'].includes(teacher_type))
       return res.status(400).json({ error: "teacher_type must be 'dance' or 'music'" });
 
-    // Check teacher name deadline from active year config
-    const { rows: cfgRows } = await pool.query(
-      `SELECT teacher_name_deadline FROM year_config WHERE is_active = TRUE LIMIT 1`,
-    );
-    const deadline = cfgRows[0]?.teacher_name_deadline;
-    if (deadline && new Date() > new Date(deadline))
-      return res.status(403).json({ error: 'Teacher name submission deadline has passed' });
+    // Teacher names are editable at any time: they only feed the Best Dance/Music
+    // Teacher awards, and organisers want parents to add/correct them even after the
+    // registration deadlines. (No deadline block here.)
 
     const column = teacher_type === 'dance' ? 'dance_teacher' : 'music_teacher';
     const catPattern = teacher_type === 'dance' ? '(natya|dance)' : '(sangeet|music|song)';

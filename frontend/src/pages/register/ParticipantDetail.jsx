@@ -453,16 +453,6 @@ export default function ParticipantDetail() {
               Reg. deadline: {fmtDate(config.reg_deadline)}{regDeadlinePassed ? ' (closed)' : ''}
             </span>
           )}
-          {config?.teacher_name_deadline && (
-            <span className={`inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full font-medium border ${
-              teacherDeadlinePassed
-                ? 'bg-slate-100 text-slate-500 border-slate-200'
-                : 'bg-blue-50 text-blue-700 border-blue-200'
-            }`}>
-              <Clock size={11} />
-              Teacher names: {fmtDate(config.teacher_name_deadline)}{teacherDeadlinePassed ? ' (closed)' : ''}
-            </span>
-          )}
         </div>
 
         {/* ── Admin verification issue (correct & resubmit) ───────────────── */}
@@ -669,9 +659,7 @@ export default function ParticipantDetail() {
           <section>
             <h2 className="font-semibold text-slate-800 text-base mb-3">Teacher Names</h2>
 
-            {teacherDeadlinePassed ? (
-              <Alert variant="muted">Teacher name submission is closed.</Alert>
-            ) : (
+            {(
               <>
               <p className="text-xs text-slate-500 mb-2">
                 Teacher names are needed only for <strong>Dance (Natya)</strong> and{' '}
@@ -720,12 +708,12 @@ export default function ParticipantDetail() {
                           onChange={(e) => setTeacherField(eventId, field, e.target.value)}
                           onSave={() => handleSaveTeacher(eventId, type)}
                           saving={teacherSaving[`${eventId}_${type}`]}
-                          readOnly={teacherDeadlinePassed}
+                          readOnly={false}
                         />
                         {teacherSaved[`${eventId}_${type}`] && (
                           <p className="text-xs text-emerald-600 mt-1">✓ Saved</p>
                         )}
-                        {!teacherDeadlinePassed && catCount > 1 && (t[field] || '').trim() && (
+                        {catCount > 1 && (t[field] || '').trim() && (
                           <button
                             onClick={() => handleSaveTeacher(eventId, type, true)}
                             disabled={teacherSaving[`${eventId}_${type}`]}
