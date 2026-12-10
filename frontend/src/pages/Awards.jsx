@@ -279,6 +279,7 @@ function TrophyCount({ trophy }) {
   const dec = ind.decided_published || {};
   const add3 = dec.additional_3rd || 0;
   const team = trophy.team || {};
+  const teamActual = team.present?.total ?? team.trophies ?? 0;
   const pending = (ind.cells_total || 0) - (ind.cells_published || 0);
   return (
     <Card title="Trophy count" description="Individual places are the projected maximum from current entries, plus any additional 3rd prizes granted (so these match the Results export); team trophies go to every member of the winning teams — top 3 teams per contest, or fewer if fewer than 3 teams.">
@@ -287,16 +288,17 @@ function TrophyCount({ trophy }) {
         <Tile label="Individual 2nd" value={pj.second} />
         <Tile label="Individual 3rd" value={pj.third + add3} />
         <Tile label="Individual total" value={pj.total + add3} tone="slate" />
-        <Tile label="Team (winners’ members)" value={team.trophies ?? 0} tone="gold" />
-        <Tile label="Grand total" value={(trophy.grand_total ?? 0) + add3} tone="gold" />
+        <Tile label="Team (winners’ members)" value={teamActual} tone="gold" />
+        <Tile label="Grand total" value={(pj.total + add3) + teamActual} tone="gold" />
       </div>
 
       <div className="mt-3 space-y-1 text-xs text-slate-500">
         <p>A cell with 1 entrant awards no prize; 2 entrants a 1st + 2nd; 3 or more the full top 3. Across <b>{ind.cells_total ?? 0}</b> individual event/age-group cells{pending > 0 ? <> — <b>{pending}</b> not yet published, so these figures may still change.</> : <> — all published.</>}</p>
         <p>Decided so far (published): 1st <b>{dec.first ?? 0}</b> · 2nd <b>{dec.second ?? 0}</b> · 3rd <b>{dec.third ?? 0}</b>
           {(dec.additional_3rd || dec.consolation) ? <> · extra prizes: additional 3rd <b>{dec.additional_3rd || 0}</b>, consolation <b>{dec.consolation || 0}</b></> : null}</p>
-        <p>Teams: <b>{team.trophies ?? 0}</b> trophies for the winning teams (<b>{team.winning_teams ?? 0}</b> winning of <b>{team.total_teams ?? 0}</b> teams). Top 3 teams per contest win (fewer if fewer than 3 teams); every member of a winning team gets a trophy. Decided so far: <b>{team.decided?.trophies ?? 0}</b>.</p>
-        <p>Team trophies by place (members of the winning teams): 1st <b>{team.projected?.first ?? 0}</b> · 2nd <b>{team.projected?.second ?? 0}</b> · 3rd <b>{team.projected?.third ?? 0}</b>.</p>
+        <p>Teams: <b>{teamActual}</b> trophies for the present members of the <b>{team.present_teams ?? 0}</b> winning teams (absentees removed, substitutes included) — matches the Results export “Team winners - members” sheet. Top 3 teams per contest win (fewer if fewer than 3 teams).</p>
+        <p>Team trophies by place (present members of the winning teams): 1st <b>{team.present?.first ?? 0}</b> · 2nd <b>{team.present?.second ?? 0}</b> · 3rd <b>{team.present?.third ?? 0}</b> · total <b>{teamActual}</b>.</p>
+        <p className="text-slate-400">Pre-results estimate (maximum, assumes the largest teams win and counts absentees): 1st <b>{team.projected?.first ?? 0}</b> · 2nd <b>{team.projected?.second ?? 0}</b> · 3rd <b>{team.projected?.third ?? 0}</b> · total <b>{team.projected?.total ?? 0}</b>.</p>
       </div>
 
       <details className="mt-3">

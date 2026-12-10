@@ -384,6 +384,32 @@ async function computeTrophyCount(yearId) {
           AND COALESCE(er.is_disqualified, FALSE) = FALSE AND er.prize_place IN (1,2,3)`, [yearId]);
     const teamDecided = tdec[0] || { trophies: 0, winning_teams: 0 };
 
+    // ACTUAL present members of the winning teams, by place (absentees removed,
+    // substitutes included) — matches the Results export 'Team winners - members'.
+    const { rows: tpres } = await pool.query(
+      `SELECT er.prize_place, COUNT(*)::int AS members
+         FROM event_results er
+         JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = er.event_id
+         JOIN teams t ON t.id = r.team_id
+         JOIN team_members tm ON tm.team_id = t.id
+        WHERE r.year_id = $1 AND e.event_kind = 'team'
+          AND (er.is_finalised = TRUE OR er.is_published = TRUE)
+          AND COALESCE(er.is_disqualified, FALSE) = FALSE AND er.prize_place IN (1,2,3)
+          AND COALESCE(tm.attendance_status, 'present') <> 'absent'
+        GROUP BY er.prize_place`, [yearId]);
+    const tp = { 1: 0, 2: 0, 3: 0 };
+    for (const x of tpres) tp[x.prize_place] = x.members;
+    const teamPresent = { first: tp[1], second: tp[2], third: tp[3], total: tp[1] + tp[2] + tp[3] };
+    const { rows: twt } = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM event_results er
+         JOIN registrations r ON r.id = er.registration_id
+         JOIN events e ON e.id = er.event_id
+        WHERE r.year_id = $1 AND e.event_kind = 'team'
+          AND (er.is_finalised = TRUE OR er.is_published = TRUE)
+          AND COALESCE(er.is_disqualified, FALSE) = FALSE AND er.prize_place IN (1,2,3)`, [yearId]);
+    const teamPresentTeams = twt[0]?.n || 0;
+
     const individualProjectedTotal = first + second + third;
     return {
       year_id: yearId,
@@ -402,6 +428,7 @@ async function computeTrophyCount(yearId) {
         winning_teams: teamWinningTeams,
         total_teams: teamTotalTeams,
         decided: { trophies: teamDecided.trophies, winning_teams: teamDecided.winning_teams },
+        present: teamPresent, present_teams: teamPresentTeams,
         cells: teamCellRows,
       },
       grand_total: individualProjectedTotal + teamTrophies,
@@ -426,6 +453,7 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
     const yearLabel = yc[0] && yc[0].event_year_label ? yc[0].event_year_label : 'ITS';
     const d = await computeTrophyCount(yearId);
     const ip = d.individual.projected, tp = d.team.projected;
+    const tpres = d.team.present || tp; // actual present members of placed teams
     const add3 = (d.individual.decided_published && d.individual.decided_published.additional_3rd) || 0;
 
     const ExcelJS = require('exceljs');
@@ -446,20 +474,20 @@ router.get('/:year_id/trophy-count-xlsx', async (req, res, next) => {
       ['Individual', '2nd place', ip.second],
       ['Individual', '3rd place', ip.third + add3],
       ['Individual', 'Subtotal', ip.total + add3],
-      ['Team', '1st place', tp.first],
-      ['Team', '2nd place', tp.second],
-      ['Team', '3rd place', tp.third],
-      ['Team', 'Subtotal', tp.total],
+      ['Team', '1st place', tpres.first],
+      ['Team', '2nd place', tpres.second],
+      ['Team', '3rd place', tpres.third],
+      ['Team', 'Subtotal', tpres.total],
     ];
     rows.forEach((r) => {
       const row = ws.addRow(r);
       if (r[1] === 'Subtotal') row.font = { bold: true, italic: true };
     });
-    const grand = ws.addRow(['TOTAL (all trophies)', '', d.grand_total + add3]);
+    const grand = ws.addRow(['TOTAL (all trophies)', '', ip.total + add3 + tpres.total]);
     grand.font = { bold: true };
     ws.columns = [{ width: 24 }, { width: 14 }, { width: 12 }];
     ws.addRow([]);
-    const note = ws.addRow([`Note: Individual and Team trophies are different types. Figures are the projected maximum from current entries. Individual 3rd place includes ${add3} additional 3rd prize(s) granted (e.g. to 4th-rank or tie cases), so it matches the Results export. Team places go to EVERY member of a winning team; per contest the top 3 teams win (fewer if fewer than 3 teams).`]);
+    const note = ws.addRow([`Note: Individual and Team trophies are different types. Individual figures are the projected maximum from current entries; 3rd place includes ${add3} additional 3rd prize(s) granted, so it matches the Results export. Team figures are the ACTUAL present members of the winning teams (absentees removed, substitutes included) — they match the Results export 'Team winners - members' sheet. (Pre-results estimate, counting absentees: Team 1st ${tp.first} · 2nd ${tp.second} · 3rd ${tp.third}.)`]);
     ws.mergeCells(note.number, 1, note.number, 3);
     note.getCell(1).alignment = { wrapText: true };
     note.getCell(1).font = { italic: true, color: { argb: 'FF666666' } };
