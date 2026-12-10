@@ -1160,7 +1160,7 @@ router.get('/results/export.xlsx', requireRole(...mediaRoles), async (req, res, 
       const k = `${eventId}|${agId}`;
       if (evCache.has(k)) return evCache.get(k);
       const { rows } = await pool.query(
-        `SELECT e.event_code, e.event_name, c.name AS category_name,
+        `SELECT e.event_code, e.event_name, e.event_kind, c.name AS category_name,
                 ag.code AS ag_code, COALESCE(ag.label, ag.code) AS ag_label, ag.sort_order AS ag_sort
            FROM events e LEFT JOIN categories c ON c.id = e.category_id
            LEFT JOIN age_groups ag ON ag.id = $2 WHERE e.id = $1`, [eventId, agId]);
@@ -1186,7 +1186,7 @@ router.get('/results/export.xlsx', requireRole(...mediaRoles), async (req, res, 
       if (regIds.length) {
         const { rows: nm } = await pool.query(
           `SELECT r.id, COALESCE(p.full_name, t.team_name) AS name, s.name AS school,
-                  r.dance_teacher, r.music_teacher
+                  r.team_id, r.dance_teacher, r.music_teacher
              FROM registrations r
              LEFT JOIN participants p ON p.id = r.participant_id
              LEFT JOIN teams t ON t.id = r.team_id
@@ -1210,6 +1210,8 @@ router.get('/results/export.xlsx', requireRole(...mediaRoles), async (req, res, 
           score_pct: r.avg_pct == null ? '' : r.avg_pct,
           chest: r.chest_number || '',
           name: String(i.name || '').toUpperCase(),
+          event_kind: meta.event_kind || '',
+          team_id: i.team_id || null,
           school: i.school || '',
           dance_teacher: teacher(i.dance_teacher),
           music_teacher: teacher(i.music_teacher),
@@ -1276,25 +1278,81 @@ router.get('/results/export.xlsx', requireRole(...mediaRoles), async (req, res, 
     const lastCol = String.fromCharCode(64 + cols.length);
     ws.autoFilter = { from: 'A1', to: `${lastCol}1` };
 
-    // Prize winners sheet (1st/2nd/3rd only), for a quick overview.
-    const wsW = wb.addWorksheet('Prize winners');
-    wsW.columns = [
+    const headStyle = (ws2, lastCol) => {
+      ws2.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      ws2.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F3A5F' } };
+      ws2.views = [{ state: 'frozen', ySplit: 1 }];
+      ws2.autoFilter = { from: 'A1', to: `${lastCol}1` };
+    };
+    const prizeCols = (nameHdr) => [
       { header: 'Date', key: 'date', width: 11 },
       { header: 'Category', key: 'category', width: 18 },
-      { header: 'Event', key: 'event', width: 26 },
+      { header: 'Event', key: 'event', width: 30 },
       { header: 'Age group', key: 'age_group', width: 12 },
       { header: 'Prize', key: 'place', width: 8 },
       { header: 'Chest #', key: 'chest', width: 8 },
-      { header: 'Name', key: 'name', width: 30 },
+      { header: nameHdr, key: 'name', width: 32 },
       { header: 'School', key: 'school', width: 24 },
       { header: 'Grade', key: 'grade', width: 7 },
       { header: 'Score %', key: 'score_pct', width: 9 },
     ];
-    out.filter((r) => r.place).forEach((r) => wsW.addRow(r));
-    wsW.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    wsW.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F3A5F' } };
-    wsW.views = [{ state: 'frozen', ySplit: 1 }];
-    wsW.autoFilter = { from: 'A1', to: 'J1' };
+
+    // Prize winners — Individual events.
+    const wsI = wb.addWorksheet('Prize winners (Individual)');
+    wsI.columns = prizeCols('Name');
+    out.filter((r) => r.place && r.event_kind !== 'team').forEach((r) => wsI.addRow(r));
+    headStyle(wsI, 'J');
+
+    // Prize winners — Team events (one row per winning team).
+    const teamWins = out.filter((r) => r.place && r.event_kind === 'team');
+    const wsT = wb.addWorksheet('Prize winners (Team)');
+    wsT.columns = prizeCols('Team');
+    teamWins.forEach((r) => wsT.addRow(r));
+    headStyle(wsT, 'J');
+
+    // Team winners' members — the present roster (substitutes included, absentees
+    // removed) of every winning team, for individual trophies & certificates.
+    const wsM = wb.addWorksheet('Team winners - members');
+    wsM.columns = [
+      { header: 'Date', key: 'date', width: 11 },
+      { header: 'Event', key: 'event', width: 30 },
+      { header: 'Age group', key: 'age_group', width: 12 },
+      { header: 'Prize', key: 'place', width: 8 },
+      { header: 'Team', key: 'team', width: 30 },
+      { header: 'Member name', key: 'member', width: 28 },
+      { header: 'School', key: 'school', width: 24 },
+      { header: 'Role', key: 'role', width: 12 },
+    ];
+    const teamIds = [...new Set(teamWins.map((r) => r.team_id).filter(Boolean))];
+    const membersByTeam = new Map();
+    if (teamIds.length) {
+      const { rows: mem } = await pool.query(
+        `SELECT tm.team_id, p.full_name AS member, s.name AS school,
+                tm.is_captain, tm.is_substitute
+           FROM team_members tm
+           JOIN participants p ON p.id = tm.participant_id
+           LEFT JOIN schools s ON s.id = p.school_id
+          WHERE tm.team_id = ANY($1)
+            AND COALESCE(tm.attendance_status, 'present') <> 'absent'
+          ORDER BY tm.team_id, tm.is_captain DESC, tm.is_substitute, p.full_name`, [teamIds]);
+      for (const m of mem) {
+        if (!membersByTeam.has(m.team_id)) membersByTeam.set(m.team_id, []);
+        membersByTeam.get(m.team_id).push(m);
+      }
+    }
+    for (const r of teamWins) {
+      const members = membersByTeam.get(r.team_id) || [];
+      if (!members.length) {
+        wsM.addRow({ date: r.date, event: r.event, age_group: r.age_group, place: r.place, team: r.name, member: '(no present members recorded)' });
+        continue;
+      }
+      members.forEach((m) => wsM.addRow({
+        date: r.date, event: r.event, age_group: r.age_group, place: r.place, team: r.name,
+        member: String(m.member || '').toUpperCase(), school: m.school || '',
+        role: m.is_captain ? 'Captain' : m.is_substitute ? 'Substitute' : 'Member',
+      }));
+    }
+    headStyle(wsM, 'H');
 
     await logAudit({ actorId: req.user.id, actorRole: req.user.role,
       action: 'EXPORT_RESULTS_XLSX', entity: 'event_results', details: { rows: out.length, groups: groups.length } });
