@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Printer, Camera, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { awardsApi, API_BASE } from '../api/client';
+import html2canvas from 'html2canvas';
 
 const asset = (u) => (!u ? null : /^https?:\/\//.test(u) ? u : `${API_BASE}${u}`);
 
@@ -231,6 +232,29 @@ export default function AwardsPoster() {
     }
   };
 
+  const [exporting, setExporting] = useState(false);
+  async function downloadJpegs() {
+    const nodes = Array.from(document.querySelectorAll('.poster-page'));
+    if (!nodes.length) return;
+    setExporting(true);
+    try {
+      for (let i = 0; i < nodes.length; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        const canvas = await html2canvas(nodes[i], { useCORS: true, scale: 2, backgroundColor: '#ffffff', ignoreElements: (el) => el.classList && el.classList.contains('no-print') });
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/jpeg', 0.92);
+        a.download = `award-winners-${mode}-${String(i + 1).padStart(2, '0')}.jpg`;
+        document.body.appendChild(a); a.click(); a.remove();
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } catch (e) {
+      window.alert('Could not export images: ' + (e.message || e));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const tab = (val, label) => (
     <button onClick={() => setMode(val)} style={{
       border: '1px solid ' + (mode === val ? '#1d4ed8' : '#cbd5e1'), borderRadius: 8, padding: '6px 10px',
@@ -241,7 +265,7 @@ export default function AwardsPoster() {
 
   return (
     <div style={{ minHeight: '100vh', background: '#eef1f5' }}>
-      <style>{`@media print { @page { size: A4 landscape; margin: 7mm; } .no-print { display: none !important; } .poster-page { page-break-after: always; box-shadow: none !important; margin: 0 auto !important; } body { background: #fff; } }`}</style>
+      <style>{`@media print { @page { size: A4 landscape; margin: 7mm; } .no-print { display: none !important; } .poster-page { page-break-after: always; box-shadow: none !important; margin: 0 auto !important; } .poster-page, .poster-page * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } body { background: #fff; } }`}</style>
 
       <div className="no-print" style={{ position: 'sticky', top: 0, zIndex: 10, display: 'flex', alignItems: 'center', gap: 12, background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '10px 16px', flexWrap: 'wrap' }}>
         <button onClick={() => navigate('/admin/awards')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px 12px', background: '#fff', cursor: 'pointer', fontSize: 14 }}><ArrowLeft size={15} /> Back</button>
@@ -249,6 +273,7 @@ export default function AwardsPoster() {
         <div style={{ display: 'flex', gap: 8, marginLeft: 8, flexWrap: 'wrap' }}>{tab('poster', 'Poster · 2 / page')}{tab('single', 'Single · 1 / page')}{tab('grid4', 'Grid · 4 / page')}{tab('grid6', 'Grid · 6 / page')}</div>
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: '#64748b' }}>{awards.length} awards · {pages.length} page(s)</span>
+        <button onClick={downloadJpegs} disabled={exporting || !awards.length} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: exporting ? '#94a3b8' : '#fff', color: exporting ? '#fff' : '#1d4ed8', border: '1px solid #1d4ed8', borderRadius: 8, padding: '8px 12px', cursor: exporting ? 'default' : 'pointer', fontWeight: 600 }}>{exporting ? 'Exporting…' : 'Download JPEGs'}</button>
         <button onClick={() => window.print()} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontWeight: 600 }}><Printer size={15} /> Print / Save PDF</button>
       </div>
 
