@@ -58,7 +58,7 @@ function Stars({ color }) {
 // always covers the frame. `plain` = white frame (newspapers); its zoom bar
 // overlays the photo bottom so it never sits on the name. Poster puts the bar in
 // the empty space at the card bottom. Zoom via slider / +/- only (no wheel).
-function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th, plain }) {
+function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th, plain, saving }) {
   const fileRef = useRef(null);
   const photo = photoOverride || asset(a.photo_url);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
@@ -128,7 +128,8 @@ function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th, plain }) {
           <Camera size={12} /> Change
         </button>
         <input ref={fileRef} type="file" accept="image/*" className="no-print" style={{ display: 'none' }}
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) onPhoto(idx, URL.createObjectURL(f)); e.target.value = ''; }} />
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) onPhoto(idx, f, a.pid); e.target.value = ''; }} />
+        {saving && <div className="no-print" style={{ position: 'absolute', top: -2, left: -2, background: 'rgba(0,0,0,.6)', color: '#fff', borderRadius: 8, padding: '3px 7px', fontSize: 10, fontWeight: 600, zIndex: 3 }}>Saving…</div>}
         {plain && controls}
       </div>
       {!plain && controls}
@@ -136,7 +137,7 @@ function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th, plain }) {
   );
 }
 
-function WinnerCard({ a, idx, photoOverride, onPhoto }) {
+function WinnerCard({ a, idx, photoOverride, onPhoto, saving }) {
   const th = AWARD_THEME(a);
   return (
     <div style={{
@@ -152,14 +153,14 @@ function WinnerCard({ a, idx, photoOverride, onPhoto }) {
         <span style={{ opacity: 0.85, fontSize: 15 }}>✦</span>
       </div>
       <div style={{ position: 'relative', fontSize: 27, fontWeight: 900, marginTop: 8, lineHeight: 1.05, textShadow: '0 1px 2px rgba(0,0,0,.25)' }}>{awardTitle(a)}</div>
-      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={270} th={th} />
+      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={270} th={th} saving={saving} />
       <div style={{ position: 'relative', fontSize: 30, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.3, lineHeight: 1.05, marginTop: 2 }}>{a.name}</div>
       <div style={{ position: 'relative', fontSize: 15, opacity: 0.95, marginTop: 5 }}>{a.school}</div>
     </div>
   );
 }
 
-function GridTile({ a, idx, photoOverride, onPhoto, size }) {
+function GridTile({ a, idx, photoOverride, onPhoto, size, saving }) {
   const th = AWARD_THEME(a);
   const titleF = Math.max(14, Math.round(size * 0.11));
   const nameF = Math.max(15, Math.round(size * 0.12));
@@ -170,7 +171,7 @@ function GridTile({ a, idx, photoOverride, onPhoto, size }) {
       border: '1px solid #e5e7eb', padding: '12px 10px 16px',
     }}>
       <div style={{ position: 'relative', fontSize: titleF, fontWeight: 800, lineHeight: 1.05, color: '#17357e' }}>{awardTitle(a)}</div>
-      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={size} th={th} plain />
+      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={size} th={th} plain saving={saving} />
       <div style={{ position: 'relative', fontSize: nameF, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.2, lineHeight: 1.05, marginTop: 2, color: '#111' }}>{a.name}</div>
     </div>
   );
@@ -215,7 +216,20 @@ export default function AwardsPoster() {
   const tileSize = mode === 'grid6' ? 150 : 186;
   const pages = [];
   for (let i = 0; i < awards.length; i += per) pages.push(awards.slice(i, i + per));
-  const onPhoto = (i, url) => setOverrides((m) => ({ ...m, [i]: url }));
+  const [saving, setSaving] = useState({});
+  const onPhoto = async (i, file, pid) => {
+    setOverrides((m) => ({ ...m, [i]: URL.createObjectURL(file) }));
+    if (!pid) return;
+    setSaving((s) => ({ ...s, [i]: true }));
+    try {
+      const { photo_url } = await awardsApi.winnerPhoto(token, pid, file);
+      setOverrides((m) => ({ ...m, [i]: asset(photo_url) }));
+    } catch (e) {
+      window.alert('Could not save the photo to the server: ' + (e.message || e) + '. It will show for this session only.');
+    } finally {
+      setSaving((s) => { const n = { ...s }; delete n[i]; return n; });
+    }
+  };
 
   const tab = (val, label) => (
     <button onClick={() => setMode(val)} style={{
@@ -247,7 +261,7 @@ export default function AwardsPoster() {
           <div key={pi} className="poster-page" style={{ ...PAGE, background: 'linear-gradient(180deg,#fffdf6,#fff)' }}>
             <PageHeader data={data} />
             <div style={{ display: 'flex', gap: 18, flex: 1, minHeight: 0 }}>
-              {pg.map((a, j) => <WinnerCard key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} />)}
+              {pg.map((a, j) => <WinnerCard key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} saving={saving[pi * per + j]} />)}
               {pg.length === 1 && <div style={{ flex: 1 }} />}
             </div>
           </div>
@@ -258,7 +272,7 @@ export default function AwardsPoster() {
             <PageHeader data={data} />
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
               <div style={{ width: 540, maxWidth: '100%', display: 'flex' }}>
-                <WinnerCard key={pi} a={pg[0]} idx={pi} photoOverride={overrides[pi]} onPhoto={onPhoto} />
+                <WinnerCard key={pi} a={pg[0]} idx={pi} photoOverride={overrides[pi]} onPhoto={onPhoto} saving={saving[pi]} />
               </div>
             </div>
           </div>
@@ -268,7 +282,7 @@ export default function AwardsPoster() {
           <div key={pi} className="poster-page" style={{ ...PAGE, background: '#fff' }}>
             <PageHeader data={data} />
             <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: '1fr 1fr', gap: 12, flex: 1, minHeight: 0 }}>
-              {pg.map((a, j) => <GridTile key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} size={tileSize} />)}
+              {pg.map((a, j) => <GridTile key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} size={tileSize} saving={saving[pi * per + j]} />)}
             </div>
           </div>
         ))}

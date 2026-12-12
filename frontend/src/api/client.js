@@ -118,6 +118,7 @@ export const awardsApi = {
   participantResults: (token, pid, yearId = 'active') => request(`/api/admin/awards/${yearId}/participant/${pid}`, { token }),
   placementMismatches: (token) => request('/api/admin/results/placement-mismatches', { token }),
   championshipAwards: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-awards`, { token }),
+  winnerPhoto: (token, participantId, file) => { const fd = new FormData(); fd.append('file', file); return request(`/api/admin/results/winner-photo/${participantId}`, { method: 'POST', token, body: fd, isFormData: true }); },
   trophyCount: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/trophy-count`, { token }),
   trophyCountXlsx: async (token, yearId = 'active') => {
     const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/trophy-count-xlsx`, { headers: { Authorization: `Bearer ${token}` } });
