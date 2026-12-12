@@ -1,11 +1,11 @@
 // src/pages/AwardsPoster.jsx
-// Results poster for championship & special award winners. Two layouts:
-//  • Poster  — one A4 landscape page per TWO winners (award title, big photo,
-//    name + school). Colourful, print-ready.
-//  • Print grid — 2x2 tiles per page (title on top, photo, name under) for
-//    print media to use directly.
+// Results poster for championship & special award winners. Layouts:
+//  • Poster     — one A4 landscape page per TWO winners (award title, big photo,
+//    name + school), colourful.
+//  • Print grid — plain white tiles, title on top / photo / name under, 4 or 6
+//    per page, for newspapers & print media to use directly.
 // Photos default to each winner's registered photo, can be replaced, and can be
-// dragged/zoomed to frame them.
+// dragged/zoomed to frame them (pan is clamped so the photo always fills).
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Printer, Camera, Loader2 } from 'lucide-react';
@@ -31,8 +31,6 @@ const AWARD_THEME = (a) => {
   return { d: c[0], m: c[1], g: c[2] };
 };
 
-// Title shown on a card/tile. Group & KCA-Special champions fold the group into
-// the title; everything else is just the award name (no group/category subtitle).
 const awardTitle = (a) => {
   if (a.award === 'Group Championship') return `${a.scope} Champion`;
   if (a.award === 'KCA Special Group Championship') return `KCA Special ${a.scope} Champion`;
@@ -56,10 +54,10 @@ function Stars({ color }) {
   );
 }
 
-// Circular photo with drag-to-reposition + zoom. Renders the ring, the photo,
-// a trophy badge, a Change button and (screen-only) zoom controls. The controls
-// are absolute to the nearest positioned ancestor (the card/tile).
-function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th }) {
+// Circular photo with drag-to-reposition + zoom. Pan is clamped so the image
+// always covers the frame (no gaps). `plain` = white frame for newspapers
+// (no gold ring, no trophy). Zoom via slider / +/- only (no wheel).
+function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th, plain }) {
   const fileRef = useRef(null);
   const photo = photoOverride || asset(a.photo_url);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
@@ -67,11 +65,17 @@ function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th }) {
   const drag = useRef(null);
   useEffect(() => { setView({ scale: 1, x: 0, y: 0 }); setImgFailed(false); }, [photo]);
   const clampScale = (s) => Math.min(4, Math.max(1, Math.round(s * 100) / 100));
+  // Keep the pan within the zoomed overflow so the circle is always filled.
+  const clampXY = (x, y, scale) => {
+    const lim = (size * (scale - 1)) / 2;
+    return { x: Math.max(-lim, Math.min(lim, x)), y: Math.max(-lim, Math.min(lim, y)) };
+  };
+  const setScale = (s) => setView((v) => { const ns = clampScale(s); const c = clampXY(v.x, v.y, ns); return { scale: ns, x: c.x, y: c.y }; });
   function onMove(e) {
     if (!drag.current) return;
     if (e.cancelable) e.preventDefault();
     const p = e.touches ? e.touches[0] : e;
-    setView((v) => ({ ...v, x: drag.current.ox + (p.clientX - drag.current.sx), y: drag.current.oy + (p.clientY - drag.current.sy) }));
+    setView((v) => { const c = clampXY(drag.current.ox + (p.clientX - drag.current.sx), drag.current.oy + (p.clientY - drag.current.sy), v.scale); return { ...v, x: c.x, y: c.y }; });
   }
   function onUp() {
     drag.current = null;
@@ -88,29 +92,29 @@ function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th }) {
     window.addEventListener('touchmove', onMove, { passive: false });
     window.addEventListener('touchend', onUp);
   }
-  function onWheel(e) {
-    e.preventDefault();
-    setView((v) => ({ ...v, scale: clampScale(v.scale + (e.deltaY < 0 ? 0.15 : -0.15)) }));
-  }
   const tS = Math.round(size * 0.178);
   const zbtn = { width: 22, height: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,.9)', color: '#111', fontWeight: 900, fontSize: 14, lineHeight: 1, cursor: 'pointer' };
   return (
     <>
       <div style={{ position: 'relative', width: size, height: size, margin: '14px 0' }}>
-        <div style={{ position: 'absolute', inset: -6, borderRadius: '50%', background: `conic-gradient(${th.g}, #fff6d6, ${th.g}, #fff6d6, ${th.g})` }} />
-        <div onWheel={onWheel} style={{ position: 'absolute', inset: 0, borderRadius: '50%', overflow: 'hidden', background: '#dfe3ea', border: '5px solid #fff' }}>
+        {plain
+          ? <div style={{ position: 'absolute', inset: -3, borderRadius: '50%', background: '#fff', border: '1px solid #d9dde3' }} />
+          : <div style={{ position: 'absolute', inset: -6, borderRadius: '50%', background: `conic-gradient(${th.g}, #fff6d6, ${th.g}, #fff6d6, ${th.g})` }} />}
+        <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', overflow: 'hidden', background: '#dfe3ea', border: plain ? '4px solid #fff' : '5px solid #fff' }}>
           {photo && !imgFailed ? (
             <img crossOrigin="anonymous" src={photo} alt="" draggable={false}
-              title="Drag to reposition, scroll to zoom"
+              title="Zoom in, then drag to reposition"
               onError={() => setImgFailed(true)} onMouseDown={onDown} onTouchStart={onDown}
               style={{ position: 'absolute', left: '50%', top: '50%', width: '100%', height: '100%', objectFit: 'cover',
                 transform: `translate(-50%,-50%) translate(${view.x}px,${view.y}px) scale(${view.scale})`,
-                cursor: 'grab', userSelect: 'none', touchAction: 'none' }} />
+                cursor: view.scale > 1 ? 'grab' : 'default', userSelect: 'none', touchAction: 'none' }} />
           ) : (
             <div style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#9aa2ad', fontSize: Math.round(size * 0.27) }}>{(a.name || '?').charAt(0)}</div>
           )}
         </div>
-        <div style={{ position: 'absolute', bottom: -4, left: '50%', transform: 'translateX(-50%)', background: th.g, color: th.d, width: tS, height: tS, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #fff', fontSize: Math.round(tS * 0.54), boxShadow: '0 2px 5px rgba(0,0,0,.3)' }}>🏆</div>
+        {!plain && (
+          <div style={{ position: 'absolute', bottom: -4, left: '50%', transform: 'translateX(-50%)', background: th.g, color: th.d, width: tS, height: tS, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #fff', fontSize: Math.round(tS * 0.54), boxShadow: '0 2px 5px rgba(0,0,0,.3)' }}>🏆</div>
+        )}
         <button className="no-print" onClick={() => fileRef.current?.click()}
           style={{ position: 'absolute', top: -2, right: -2, display: 'inline-flex', alignItems: 'center', gap: 4, background: 'rgba(0,0,0,.4)', color: '#fff', border: 'none', borderRadius: 8, padding: '4px 8px', fontSize: 10.5, cursor: 'pointer' }}>
           <Camera size={12} /> Change
@@ -119,11 +123,11 @@ function ZoomPhoto({ a, idx, photoOverride, onPhoto, size, th }) {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) onPhoto(idx, URL.createObjectURL(f)); e.target.value = ''; }} />
       </div>
       {photo && !imgFailed && (
-        <div className="no-print" style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(0,0,0,.45)', borderRadius: 999, padding: '4px 9px' }}>
-          <button title="Zoom out" style={zbtn} onClick={() => setView((v) => ({ ...v, scale: clampScale(v.scale - 0.2) }))}>−</button>
+        <div className="no-print" style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(0,0,0,.5)', borderRadius: 999, padding: '4px 9px' }}>
+          <button title="Zoom out" style={zbtn} onClick={() => setScale(view.scale - 0.2)}>−</button>
           <input type="range" min="1" max="4" step="0.01" value={view.scale} title="Zoom"
-            onChange={(e) => setView((v) => ({ ...v, scale: Number(e.target.value) }))} style={{ width: 90 }} />
-          <button title="Zoom in" style={zbtn} onClick={() => setView((v) => ({ ...v, scale: clampScale(v.scale + 0.2) }))}>+</button>
+            onChange={(e) => setScale(Number(e.target.value))} style={{ width: 90 }} />
+          <button title="Zoom in" style={zbtn} onClick={() => setScale(view.scale + 0.2)}>+</button>
           <button title="Reset" style={{ ...zbtn, width: 'auto', padding: '0 9px', fontSize: 11, fontWeight: 700 }} onClick={() => setView({ scale: 1, x: 0, y: 0 })}>Reset</button>
         </div>
       )}
@@ -154,19 +158,19 @@ function WinnerCard({ a, idx, photoOverride, onPhoto }) {
   );
 }
 
-function GridTile({ a, idx, photoOverride, onPhoto }) {
+function GridTile({ a, idx, photoOverride, onPhoto, size }) {
   const th = AWARD_THEME(a);
+  const titleF = Math.max(14, Math.round(size * 0.11));
+  const nameF = Math.max(15, Math.round(size * 0.12));
   return (
     <div style={{
-      position: 'relative', borderRadius: 16, overflow: 'hidden', color: '#fff',
+      position: 'relative', borderRadius: 10, overflow: 'hidden', background: '#fff', color: '#111',
       display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
-      background: `linear-gradient(160deg, ${th.d} 0%, ${th.m} 82%, ${th.d} 150%)`,
-      border: `3px solid ${th.g}`, boxShadow: '0 4px 12px rgba(0,0,0,.14)', padding: '14px 12px 18px',
+      border: '1px solid #e5e7eb', padding: '12px 10px 16px',
     }}>
-      <Stars color={th.g} />
-      <div style={{ position: 'relative', fontSize: 20, fontWeight: 900, lineHeight: 1.05, textShadow: '0 1px 2px rgba(0,0,0,.25)' }}>{awardTitle(a)}</div>
-      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={186} th={th} />
-      <div style={{ position: 'relative', fontSize: 22, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.2, lineHeight: 1.05, marginTop: 2 }}>{a.name}</div>
+      <div style={{ position: 'relative', fontSize: titleF, fontWeight: 800, lineHeight: 1.05, color: '#17357e' }}>{awardTitle(a)}</div>
+      <ZoomPhoto a={a} idx={idx} photoOverride={photoOverride} onPhoto={onPhoto} size={size} th={th} plain />
+      <div style={{ position: 'relative', fontSize: nameF, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.2, lineHeight: 1.05, marginTop: 2, color: '#111' }}>{a.name}</div>
     </div>
   );
 }
@@ -201,14 +205,17 @@ export default function AwardsPoster() {
   }, [token]);
 
   const awards = data?.awards || [];
-  const per = mode === 'grid' ? 4 : 2;
+  const isGrid = mode === 'grid4' || mode === 'grid6';
+  const per = mode === 'grid6' ? 6 : mode === 'grid4' ? 4 : 2;
+  const cols = mode === 'grid6' ? 3 : 2;
+  const tileSize = mode === 'grid6' ? 150 : 186;
   const pages = [];
   for (let i = 0; i < awards.length; i += per) pages.push(awards.slice(i, i + per));
   const onPhoto = (i, url) => setOverrides((m) => ({ ...m, [i]: url }));
 
   const tab = (val, label) => (
     <button onClick={() => setMode(val)} style={{
-      border: '1px solid ' + (mode === val ? '#1d4ed8' : '#cbd5e1'), borderRadius: 8, padding: '6px 12px',
+      border: '1px solid ' + (mode === val ? '#1d4ed8' : '#cbd5e1'), borderRadius: 8, padding: '6px 11px',
       background: mode === val ? '#1d4ed8' : '#fff', color: mode === val ? '#fff' : '#334155',
       cursor: 'pointer', fontSize: 13, fontWeight: 600,
     }}>{label}</button>
@@ -221,7 +228,7 @@ export default function AwardsPoster() {
       <div className="no-print" style={{ position: 'sticky', top: 0, zIndex: 10, display: 'flex', alignItems: 'center', gap: 12, background: '#fff', borderBottom: '1px solid #e2e8f0', padding: '10px 16px' }}>
         <button onClick={() => navigate('/admin/awards')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px 12px', background: '#fff', cursor: 'pointer', fontSize: 14 }}><ArrowLeft size={15} /> Back</button>
         <div style={{ fontWeight: 700, color: '#1e293b' }}>Results Poster — {data?.year_label || ''}</div>
-        <div style={{ display: 'flex', gap: 8, marginLeft: 8 }}>{tab('poster', 'Poster · 2 / page')}{tab('grid', 'Print grid · 4 / page')}</div>
+        <div style={{ display: 'flex', gap: 8, marginLeft: 8 }}>{tab('poster', 'Poster · 2 / page')}{tab('grid4', 'Grid · 4 / page')}{tab('grid6', 'Grid · 6 / page')}</div>
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: '#64748b' }}>{awards.length} awards · {pages.length} page(s)</span>
         <button onClick={() => window.print()} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#1d4ed8', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontWeight: 600 }}><Printer size={15} /> Print / Save PDF</button>
@@ -232,21 +239,21 @@ export default function AwardsPoster() {
       {data && awards.length === 0 && <p style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>No award winners computed yet.</p>}
 
       <div style={{ padding: '18px 0' }}>
-        {data && mode === 'poster' && pages.map((pg, pi) => (
+        {data && !isGrid && pages.map((pg, pi) => (
           <div key={pi} className="poster-page" style={{ width: 1040, height: 720, boxSizing: 'border-box', margin: '0 auto 18px', background: 'linear-gradient(180deg,#fffdf6,#fff)', borderRadius: 14, boxShadow: '0 2px 10px rgba(0,0,0,.08)', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <PageHeader data={data} />
             <div style={{ display: 'flex', gap: 18, flex: 1, minHeight: 0 }}>
-              {pg.map((a, j) => <WinnerCard key={pi * 2 + j} a={a} idx={pi * 2 + j} photoOverride={overrides[pi * 2 + j]} onPhoto={onPhoto} />)}
+              {pg.map((a, j) => <WinnerCard key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} />)}
               {pg.length === 1 && <div style={{ flex: 1 }} />}
             </div>
           </div>
         ))}
 
-        {data && mode === 'grid' && pages.map((pg, pi) => (
-          <div key={pi} className="poster-page" style={{ width: 1040, height: 720, boxSizing: 'border-box', margin: '0 auto 18px', background: 'linear-gradient(180deg,#fffdf6,#fff)', borderRadius: 14, boxShadow: '0 2px 10px rgba(0,0,0,.08)', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {data && isGrid && pages.map((pg, pi) => (
+          <div key={pi} className="poster-page" style={{ width: 1040, height: 720, boxSizing: 'border-box', margin: '0 auto 18px', background: '#fff', borderRadius: 14, boxShadow: '0 2px 10px rgba(0,0,0,.08)', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <PageHeader data={data} />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', gap: 14, flex: 1, minHeight: 0 }}>
-              {pg.map((a, j) => <GridTile key={pi * 4 + j} a={a} idx={pi * 4 + j} photoOverride={overrides[pi * 4 + j]} onPhoto={onPhoto} />)}
+            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: '1fr 1fr', gap: 12, flex: 1, minHeight: 0 }}>
+              {pg.map((a, j) => <GridTile key={pi * per + j} a={a} idx={pi * per + j} photoOverride={overrides[pi * per + j]} onPhoto={onPhoto} size={tileSize} />)}
             </div>
           </div>
         ))}
