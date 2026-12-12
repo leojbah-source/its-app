@@ -2,7 +2,7 @@
 // Results Poster for the championship & special award winners. One A4 landscape
 // page per TWO winners (side by side): page header carries the KCA / ITS / BFC
 // logos and the event title; each winner shows the award title above the photo
-// and name/school/points below. Colourful, print-ready. Photos default to each
+// and name/school below. Colourful, print-ready. Photos can be dragged/zoomed;
 // winner's registered photo and can be replaced for the poster.
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -50,37 +50,88 @@ function WinnerCard({ a, idx, photoOverride, onPhoto }) {
   const th = AWARD_THEME(a);
   const fileRef = useRef(null);
   const photo = photoOverride || asset(a.photo_url);
-  const title = a.award.replace(/ \(.*\)/, '');
-  const sub = a.award.match(/\((.*)\)/)?.[1] || '';
+
+  // Title/subtitle. Group champions read "Group N Champion"; the group chip on
+  // top is gone. Other awards keep their name, with group/category as a subtitle.
+  const isGroupChamp = a.award === 'Group Championship';
+  const parenSub = a.award.match(/\((.*)\)/)?.[1] || '';
+  const title = isGroupChamp ? `${a.scope} Champion` : a.award.replace(/ \(.*\)/, '');
+  const subParts = [];
+  if (parenSub) subParts.push(parenSub);
+  if (!isGroupChamp && a.scope && a.scope !== 'Overall') subParts.push(a.scope);
+  const subtitle = subParts.join(' · ');
+
+  // Pan & zoom for the circular photo (works for the default photo too).
+  const PHOTO = 270;
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const [imgFailed, setImgFailed] = useState(false);
+  const drag = useRef(null);
+  useEffect(() => { setView({ scale: 1, x: 0, y: 0 }); setImgFailed(false); }, [photo]);
+  const clampScale = (s) => Math.min(4, Math.max(1, Math.round(s * 100) / 100));
+  function onMove(e) {
+    if (!drag.current) return;
+    if (e.cancelable) e.preventDefault();
+    const p = e.touches ? e.touches[0] : e;
+    setView((v) => ({ ...v, x: drag.current.ox + (p.clientX - drag.current.sx), y: drag.current.oy + (p.clientY - drag.current.sy) }));
+  }
+  function onUp() {
+    drag.current = null;
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    window.removeEventListener('touchmove', onMove);
+    window.removeEventListener('touchend', onUp);
+  }
+  function onDown(e) {
+    const p = e.touches ? e.touches[0] : e;
+    drag.current = { sx: p.clientX, sy: p.clientY, ox: view.x, oy: view.y };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+  }
+  function onWheel(e) {
+    e.preventDefault();
+    setView((v) => ({ ...v, scale: clampScale(v.scale + (e.deltaY < 0 ? 0.15 : -0.15)) }));
+  }
+  const zbtn = { width: 22, height: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,.9)', color: '#111', fontWeight: 900, fontSize: 14, lineHeight: 1, cursor: 'pointer' };
+
   return (
     <div style={{
       position: 'relative', flex: 1, minWidth: 0, borderRadius: 18, overflow: 'hidden', color: '#fff',
       display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
       background: `linear-gradient(160deg, ${th.d} 0%, ${th.m} 78%, ${th.d} 150%)`,
-      border: `3px solid ${th.g}`, boxShadow: '0 6px 16px rgba(0,0,0,.16)', padding: '20px 18px 22px',
+      border: `3px solid ${th.g}`, boxShadow: '0 6px 16px rgba(0,0,0,.16)', padding: '22px 18px 30px',
     }}>
       <Stars color={th.g} />
-      <div style={{ position: 'relative', display: 'inline-block', background: th.g, color: th.d, fontWeight: 800, fontSize: 12.5, letterSpacing: 1, padding: '3px 14px', borderRadius: 999, textTransform: 'uppercase' }}>
-        {a.scope}{sub ? ` · ${sub}` : ''}
-      </div>
-      <div style={{ position: 'relative', fontSize: 27, fontWeight: 900, marginTop: 8, lineHeight: 1.05, textShadow: '0 1px 2px rgba(0,0,0,.25)' }}>{title}</div>
 
-      <div style={{ position: 'relative', width: 224, height: 224, margin: '16px 0 14px' }}>
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10, color: th.g, fontFamily: 'Georgia, "Times New Roman", serif', fontStyle: 'italic', fontWeight: 700, fontSize: 23, lineHeight: 1, textShadow: '0 1px 2px rgba(0,0,0,.35)' }}>
+        <span style={{ opacity: 0.85, fontSize: 15 }}>&#10022;</span>
+        Congratulations!
+        <span style={{ opacity: 0.85, fontSize: 15 }}>&#10022;</span>
+      </div>
+
+      <div style={{ position: 'relative', fontSize: 26, fontWeight: 900, marginTop: 8, lineHeight: 1.05, textShadow: '0 1px 2px rgba(0,0,0,.25)' }}>{title}</div>
+      {subtitle && <div style={{ position: 'relative', fontSize: 12.5, fontWeight: 700, letterSpacing: 1.6, opacity: 0.92, marginTop: 4, textTransform: 'uppercase' }}>{subtitle}</div>}
+
+      <div style={{ position: 'relative', width: PHOTO, height: PHOTO, margin: '16px 0 14px' }}>
         <div style={{ position: 'absolute', inset: -6, borderRadius: '50%', background: `conic-gradient(${th.g}, #fff6d6, ${th.g}, #fff6d6, ${th.g})` }} />
-        <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', overflow: 'hidden', background: '#dfe3ea', border: '5px solid #fff' }}>
-          <SafeImg src={photo} style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            fallback={<div style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#9aa2ad', fontSize: 64 }}>{(a.name || '?').charAt(0)}</div>} />
+        <div onWheel={onWheel} style={{ position: 'absolute', inset: 0, borderRadius: '50%', overflow: 'hidden', background: '#dfe3ea', border: '5px solid #fff' }}>
+          {photo && !imgFailed ? (
+            <img crossOrigin="anonymous" src={photo} alt="" draggable={false}
+              title="Drag to reposition · scroll to zoom"
+              onError={() => setImgFailed(true)} onMouseDown={onDown} onTouchStart={onDown}
+              style={{ position: 'absolute', left: '50%', top: '50%', width: '100%', height: '100%', objectFit: 'cover',
+                transform: `translate(-50%,-50%) translate(${view.x}px,${view.y}px) scale(${view.scale})`,
+                cursor: 'grab', userSelect: 'none', touchAction: 'none' }} />
+          ) : (
+            <div style={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', color: '#9aa2ad', fontSize: 72 }}>{(a.name || '?').charAt(0)}</div>
+          )}
         </div>
-        <div style={{ position: 'absolute', bottom: -4, left: '50%', transform: 'translateX(-50%)', background: th.g, color: th.d, width: 48, height: 48, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #fff', fontSize: 26, boxShadow: '0 2px 5px rgba(0,0,0,.3)' }}>🏆</div>
+        <div style={{ position: 'absolute', bottom: -4, left: '50%', transform: 'translateX(-50%)', background: th.g, color: th.d, width: 48, height: 48, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #fff', fontSize: 26, boxShadow: '0 2px 5px rgba(0,0,0,.3)' }}>&#127942;</div>
       </div>
 
       <div style={{ position: 'relative', fontSize: 30, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 0.3, lineHeight: 1.05 }}>{a.name}</div>
       <div style={{ position: 'relative', fontSize: 15, opacity: 0.95, marginTop: 5 }}>{a.school}</div>
-      {a.points != null && (
-        <div style={{ position: 'relative', marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,.16)', padding: '6px 16px', borderRadius: 999, fontWeight: 700 }}>
-          <span style={{ color: th.g }}>★</span> {Number(a.points).toFixed(1)} points
-        </div>
-      )}
 
       <button className="no-print" onClick={() => fileRef.current?.click()}
         style={{ position: 'absolute', top: 10, right: 10, display: 'inline-flex', alignItems: 'center', gap: 5, background: 'rgba(0,0,0,.35)', color: '#fff', border: 'none', borderRadius: 8, padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}>
@@ -88,6 +139,16 @@ function WinnerCard({ a, idx, photoOverride, onPhoto }) {
       </button>
       <input ref={fileRef} type="file" accept="image/*" className="no-print" style={{ display: 'none' }}
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onPhoto(idx, URL.createObjectURL(f)); e.target.value = ''; }} />
+
+      {photo && !imgFailed && (
+        <div className="no-print" style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(0,0,0,.45)', borderRadius: 999, padding: '4px 9px' }}>
+          <button title="Zoom out" style={zbtn} onClick={() => setView((v) => ({ ...v, scale: clampScale(v.scale - 0.2) }))}>&#8722;</button>
+          <input type="range" min="1" max="4" step="0.01" value={view.scale} title="Zoom"
+            onChange={(e) => setView((v) => ({ ...v, scale: Number(e.target.value) }))} style={{ width: 96 }} />
+          <button title="Zoom in" style={zbtn} onClick={() => setView((v) => ({ ...v, scale: clampScale(v.scale + 0.2) }))}>+</button>
+          <button title="Reset" style={{ ...zbtn, width: 'auto', padding: '0 9px', borderRadius: 999, fontSize: 11, fontWeight: 700 }} onClick={() => setView({ scale: 1, x: 0, y: 0 })}>Reset</button>
+        </div>
+      )}
     </div>
   );
 }
