@@ -96,6 +96,20 @@ export default function Awards() {
     finally { setDlAwards(false); }
   }
 
+  const [dlTeachers, setDlTeachers] = useState(false);
+  async function downloadTeacherEntries() {
+    setDlTeachers(true); setFlash('');
+    try {
+      const blob = await awardsApi.teacherEntriesXlsx(token, 'active');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'teacher-entries.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setFlash(e.message || 'Could not generate the teacher entries sheet.'); }
+    finally { setDlTeachers(false); }
+  }
+
   const num = (v) => Number(v || 0).toFixed(1);
 
   const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -186,7 +200,10 @@ export default function Awards() {
             <Card className="p-0 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2">
                 <span className="flex items-center gap-2 text-sm font-semibold text-navy-800"><GraduationCap size={15} /> Teacher Awards</span>
-                <Button variant="outline" size="sm" onClick={() => setCleanupOpen(true)}>Clean up teacher names</Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" loading={dlTeachers} onClick={downloadTeacherEntries}>Teacher entries (Excel)</Button>
+                  <Button variant="outline" size="sm" onClick={() => setCleanupOpen(true)}>Clean up teacher names</Button>
+                </div>
               </div>
               <div className="grid gap-4 p-4 lg:grid-cols-2">
                 <TeacherAwards token={token} category="dance" title="Best Dance Teacher" rows={data.dance_teacher_awards || []} />

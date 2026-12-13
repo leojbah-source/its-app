@@ -177,6 +177,112 @@ router.get('/:year_id/teacher-entries', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/awards/:year_id/teacher-entries-xlsx
+// Full list of the dance & music teacher names entered on every registration —
+// individual AND team events (team rows expanded to each team member) — with the
+// grade and points each entry received. Two sheets: Dance events, Music events.
+// Shows blanks too, so entries with no teacher (e.g. team events never given one)
+// are visible. Not filtered to finalised; the Finalised/Published columns say so.
+router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
+    const yearLabel = yc[0]?.event_year_label || 'ITS';
+
+    const sql = `
+      SELECT kind, event_code, event_name, category_name, age_group_label,
+             team_name, participant, role, school, dance_teacher, music_teacher,
+             grade, rank_points, total_points, prize_place, is_finalised, is_published
+      FROM (
+        SELECT 'Individual' AS kind, e.event_code, e.event_name, c.name AS category_name,
+               ag.label AS age_group_label, NULL::text AS team_name,
+               p.full_name AS participant, NULL::text AS role, sch.name AS school,
+               reg.dance_teacher, reg.music_teacher,
+               er.grade, er.rank_points, er.total_points, er.prize_place,
+               er.is_finalised, er.is_published, c.sort_order AS cat_sort, ag.sort_order AS ag_sort
+          FROM registrations reg
+          JOIN events e ON e.id = reg.event_id
+          LEFT JOIN categories c ON c.id = e.category_id
+          LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
+          LEFT JOIN participants p ON p.id = reg.participant_id
+          LEFT JOIN schools sch ON sch.id = p.school_id
+          LEFT JOIN event_results er ON er.registration_id = reg.id
+         WHERE reg.year_id = $1 AND e.event_kind = 'individual' AND reg.participant_id IS NOT NULL
+        UNION ALL
+        SELECT 'Team' AS kind, e.event_code, e.event_name, c.name AS category_name,
+               ag.label AS age_group_label, t.team_name,
+               mp.full_name AS participant,
+               CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END AS role,
+               msch.name AS school, reg.dance_teacher, reg.music_teacher,
+               er.grade, er.rank_points, er.total_points, er.prize_place,
+               er.is_finalised, er.is_published, c.sort_order AS cat_sort, ag.sort_order AS ag_sort
+          FROM registrations reg
+          JOIN events e ON e.id = reg.event_id
+          LEFT JOIN categories c ON c.id = e.category_id
+          LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
+          JOIN teams t ON t.id = reg.team_id
+          JOIN team_members tm ON tm.team_id = t.id
+          LEFT JOIN participants mp ON mp.id = tm.participant_id
+          LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
+          LEFT JOIN event_results er ON er.registration_id = reg.id
+         WHERE reg.year_id = $1 AND e.event_kind = 'team' AND reg.team_id IS NOT NULL
+      ) u
+      ORDER BY cat_sort NULLS LAST, event_code, ag_sort NULLS LAST, team_name NULLS FIRST, participant`;
+    const { rows } = await pool.query(sql, [yearId]);
+
+    const isDance = (c) => /natya|dance/i.test(c || '');
+    const isMusic = (c) => /sangeet|music|song/i.test(c || '');
+    const ord = { 1: '1st', 2: '2nd', 3: '3rd' };
+    const clean = (v) => (v && v !== 'NOT_APPLICABLE' && String(v).trim() ? String(v).trim() : '');
+
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
+    const cols = (teacherHdr) => [
+      { header: 'Event code', key: 'event_code', width: 11 },
+      { header: 'Event', key: 'event_name', width: 28 },
+      { header: 'Category', key: 'category_name', width: 16 },
+      { header: 'Age group', key: 'age_group_label', width: 12 },
+      { header: 'Type', key: 'kind', width: 10 },
+      { header: 'Team', key: 'team_name', width: 24 },
+      { header: 'Participant', key: 'participant', width: 26 },
+      { header: 'Role', key: 'role', width: 10 },
+      { header: 'School', key: 'school', width: 24 },
+      { header: teacherHdr, key: 'teacher', width: 24 },
+      { header: 'Grade', key: 'grade', width: 7 },
+      { header: 'Rank pts', key: 'rank_points', width: 9 },
+      { header: 'Total pts', key: 'total_points', width: 9 },
+      { header: 'Prize', key: 'prize', width: 7 },
+      { header: 'Finalised', key: 'finalised', width: 10 },
+      { header: 'Published', key: 'published', width: 10 },
+    ];
+    const mkSheet = (title, teacherHdr, pick, field) => {
+      const ws = wb.addWorksheet(title);
+      ws.columns = cols(teacherHdr);
+      const hr = ws.getRow(1); hr.font = { bold: true };
+      hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+      rows.filter((r) => pick(r.category_name)).forEach((r) => ws.addRow({
+        event_code: r.event_code, event_name: r.event_name, category_name: r.category_name,
+        age_group_label: r.age_group_label, kind: r.kind, team_name: r.team_name || '',
+        participant: r.participant || '', role: r.role || '', school: r.school || '',
+        teacher: clean(r[field]), grade: r.grade || '',
+        rank_points: r.rank_points == null ? '' : Number(r.rank_points),
+        total_points: r.total_points == null ? '' : Number(r.total_points),
+        prize: ord[r.prize_place] || '', finalised: r.is_finalised ? 'Yes' : 'No',
+        published: r.is_published ? 'Yes' : 'No',
+      }));
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
+    };
+    mkSheet('Dance events', 'Dance teacher', isDance, 'dance_teacher');
+    mkSheet('Music events', 'Music teacher', isMusic, 'music_teacher');
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="ITS-teacher-entries-${yearLabel}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/awards/:year_id/teachers?category=dance|music — distinct
 // teachers (sorted by name) with entry counts and points, for the clean-up tool.
 router.get('/:year_id/teachers', async (req, res, next) => {
