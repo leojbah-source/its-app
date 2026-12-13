@@ -178,11 +178,12 @@ router.get('/:year_id/teacher-entries', async (req, res, next) => {
 });
 
 // GET /api/admin/awards/:year_id/teacher-entries-xlsx
-// Dance & music teacher names with each entry's result — built from the actual
-// results (event_results), so every row has a grade/points and the Finalised /
-// Published columns reflect the stored result. Covers individual AND team events
-// (team rows expanded to each member); the teacher is taken from the registration
-// (blank when none was entered). Two sheets: Dance events, Music events.
+// Dance & music teacher names with each entry's result. Scored entries come from
+// the actual results (event_results) so points/published are always correct even
+// for consolidated/merged events; registered entries with no stored result (event
+// cancelled, absent, not yet scored) are also listed, with a Status column saying
+// which. Covers individual AND team events (team rows expanded to each member);
+// the teacher is taken from the registration. Two sheets: Dance events, Music events.
 router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
   try {
     const yearId = await resolveYearId(req.params.year_id);
@@ -193,40 +194,77 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
     // Start from the actual results so published entries and their points always
     // show. Using er.event_id (the event the result belongs to) keeps consolidated
     // events correct; team results expand to each member; reg carries the teachers.
+    // Two parts: SCORED (from the actual results, correct for consolidated/merged
+    // events) and REGISTERED-NO-RESULT (entries that never got a stored result —
+    // event cancelled under-strength, absent, or not yet scored). A MERGE moves the
+    // registration to the target event, so merged entries appear in the scored part
+    // and never duplicate here. Team rows expand to each member in both parts.
     const sql = `
-      SELECT
-        CASE WHEN reg.team_id IS NOT NULL THEN 'Team' ELSE 'Individual' END AS kind,
-        e.event_code, e.event_name, c.name AS category_name,
-        ag.label AS age_group_label,
-        t.team_name,
-        COALESCE(mp.full_name, p.full_name) AS participant,
-        CASE WHEN reg.team_id IS NOT NULL
-             THEN CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END
-             ELSE NULL END AS role,
-        COALESCE(msch.name, psch.name) AS school,
-        reg.dance_teacher, reg.music_teacher,
-        er.grade, er.rank_points, er.total_points, er.prize_place,
-        er.is_finalised, er.is_published,
-        c.sort_order AS cat_sort, ag.sort_order AS ag_sort
-      FROM event_results er
-      JOIN registrations reg ON reg.id = er.registration_id
-      JOIN events e ON e.id = er.event_id
-      LEFT JOIN categories c ON c.id = e.category_id
-      LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
-      LEFT JOIN participants p ON p.id = reg.participant_id
-      LEFT JOIN schools psch ON psch.id = p.school_id
-      LEFT JOIN teams t ON t.id = reg.team_id
-      LEFT JOIN team_members tm ON tm.team_id = t.id
-      LEFT JOIN participants mp ON mp.id = tm.participant_id
-      LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
-      WHERE reg.year_id = $1
-      ORDER BY cat_sort NULLS LAST, e.event_code, ag_sort NULLS LAST, t.team_name NULLS FIRST, participant`
+      WITH allrows AS (
+        SELECT 'Scored' AS source, FALSE AS cancelled,
+          CASE WHEN reg.team_id IS NOT NULL THEN 'Team' ELSE 'Individual' END AS kind,
+          e.event_code, e.event_name, c.name AS category_name, c.sort_order AS cat_sort,
+          ag.label AS age_group_label, ag.sort_order AS ag_sort,
+          t.team_name, COALESCE(mp.full_name, p.full_name) AS participant,
+          CASE WHEN reg.team_id IS NOT NULL
+               THEN CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END
+               ELSE NULL END AS role,
+          COALESCE(msch.name, psch.name) AS school,
+          reg.dance_teacher, reg.music_teacher,
+          er.grade, er.rank_points, er.total_points::numeric AS total_points, er.prize_place,
+          er.is_finalised, er.is_published
+        FROM event_results er
+        JOIN registrations reg ON reg.id = er.registration_id
+        JOIN events e ON e.id = er.event_id
+        LEFT JOIN categories c ON c.id = e.category_id
+        LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
+        LEFT JOIN participants p ON p.id = reg.participant_id
+        LEFT JOIN schools psch ON psch.id = p.school_id
+        LEFT JOIN teams t ON t.id = reg.team_id
+        LEFT JOIN team_members tm ON tm.team_id = t.id
+        LEFT JOIN participants mp ON mp.id = tm.participant_id
+        LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
+        WHERE reg.year_id = $1
+        UNION ALL
+        SELECT 'Unscored' AS source,
+          EXISTS (SELECT 1 FROM event_consolidations x
+                   WHERE x.year_id = reg.year_id AND x.kind = 'cancel' AND x.reverted_at IS NULL
+                     AND x.source_event_ids[1] = reg.event_id AND x.age_group_id = reg.age_group_id) AS cancelled,
+          CASE WHEN reg.team_id IS NOT NULL THEN 'Team' ELSE 'Individual' END AS kind,
+          e.event_code, e.event_name, c.name AS category_name, c.sort_order AS cat_sort,
+          ag.label AS age_group_label, ag.sort_order AS ag_sort,
+          t.team_name, COALESCE(mp.full_name, p.full_name) AS participant,
+          CASE WHEN reg.team_id IS NOT NULL
+               THEN CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END
+               ELSE NULL END AS role,
+          COALESCE(msch.name, psch.name) AS school,
+          reg.dance_teacher, reg.music_teacher,
+          NULL::text AS grade, NULL::int AS rank_points, NULL::numeric AS total_points,
+          NULL::int AS prize_place, NULL::boolean AS is_finalised, NULL::boolean AS is_published
+        FROM registrations reg
+        JOIN events e ON e.id = reg.event_id
+        LEFT JOIN categories c ON c.id = e.category_id
+        LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
+        LEFT JOIN participants p ON p.id = reg.participant_id
+        LEFT JOIN schools psch ON psch.id = p.school_id
+        LEFT JOIN teams t ON t.id = reg.team_id
+        LEFT JOIN team_members tm ON tm.team_id = t.id
+        LEFT JOIN participants mp ON mp.id = tm.participant_id
+        LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
+        WHERE reg.year_id = $1
+          AND NOT EXISTS (SELECT 1 FROM event_results er2 WHERE er2.registration_id = reg.id)
+      )
+      SELECT * FROM allrows
+      ORDER BY cat_sort NULLS LAST, event_code, ag_sort NULLS LAST, team_name NULLS FIRST, participant, source`;
     const { rows } = await pool.query(sql, [yearId]);
 
     const isDance = (c) => /natya|dance/i.test(c || '');
     const isMusic = (c) => /sangeet|music|song/i.test(c || '');
     const ord = { 1: '1st', 2: '2nd', 3: '3rd' };
     const clean = (v) => (v && v !== 'NOT_APPLICABLE' && String(v).trim() ? String(v).trim() : '');
+    const statusOf = (r) => (r.source === 'Scored'
+      ? (r.is_published ? 'Published' : r.is_finalised ? 'Finalised' : 'Scored (draft)')
+      : (r.cancelled ? 'Event cancelled' : 'Not scored'));
 
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
@@ -247,6 +285,7 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
       { header: 'Prize', key: 'prize', width: 7 },
       { header: 'Finalised', key: 'finalised', width: 10 },
       { header: 'Published', key: 'published', width: 10 },
+      { header: 'Status', key: 'status', width: 16 },
     ];
     const mkSheet = (title, teacherHdr, pick, field) => {
       const ws = wb.addWorksheet(title);
@@ -260,8 +299,10 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
         teacher: clean(r[field]), grade: r.grade || '',
         rank_points: r.rank_points == null ? '' : Number(r.rank_points),
         total_points: r.total_points == null ? '' : Number(r.total_points),
-        prize: ord[r.prize_place] || '', finalised: r.is_finalised ? 'Yes' : 'No',
-        published: r.is_published ? 'Yes' : 'No',
+        prize: ord[r.prize_place] || '',
+        finalised: r.is_finalised == null ? '' : (r.is_finalised ? 'Yes' : 'No'),
+        published: r.is_published == null ? '' : (r.is_published ? 'Yes' : 'No'),
+        status: statusOf(r),
       }));
       ws.views = [{ state: 'frozen', ySplit: 1 }];
     };
