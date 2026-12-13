@@ -4,7 +4,7 @@
 // on the Schedule page (event level), where 3 judges are picked per event from
 // those whose expertise matches the event's category.
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Plus, Gavel, Ban, ShieldCheck, Trash2, Save, ClipboardCheck, MailPlus, Gauge } from 'lucide-react';
+import { RefreshCw, Plus, Gavel, Ban, ShieldCheck, Trash2, Save, ClipboardCheck, MailPlus, Gauge, MessageCircle } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -14,7 +14,7 @@ import { Input, Textarea } from '../components/ui/FormField';
 import { PageLoader, ErrorBanner, EmptyState } from '../components/ui/States';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { judgesApi, categoriesApi, API_BASE } from '../api/client';
+import { judgesApi, categoriesApi, noticesApi, API_BASE } from '../api/client';
 
 const MANAGE_ROLES = ['SuperAdmin', 'Chairman'];
 const asset = (u) => (!u ? null : /^https?:\/\//.test(u) ? u : `${API_BASE}${u}`);
@@ -46,10 +46,113 @@ function ExpertisePicker({ categories, value, onChange }) {
   );
 }
 
+const DEFAULT_WA_MSG = "Dear Judge, thank you for being part of KCA-BFC The Indian Talent Scan 2026. Please find attached our heartfelt note of appreciation.\n\n— Leo Joseph, Chairman, Organizing Committee";
+
+// Bahrain 8-digit local numbers need the 973 country code for wa.me links.
+function toWaNumber(num) {
+  const d = String(num || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) return d.slice(2);
+  if (d.length === 8) return '973' + d;
+  return d;
+}
+
+// One-tap WhatsApp panel: opens each judge's chat with the message pre-filled.
+// WhatsApp links can't attach media, so the user saves the letter image and
+// attaches it per chat (it still arrives as a photo).
+function WhatsAppJudges({ open, onClose, judges, token }) {
+  const [msg, setMsg] = useState(DEFAULT_WA_MSG);
+  const [imgUrl, setImgUrl] = useState('');
+  const [imgBusy, setImgBusy] = useState(false);
+  const [sent, setSent] = useState({});
+  const fileRef = useRef(null);
+
+  const recipients = (judges || []).filter((j) => !j.is_blacklisted && (j.whatsapp || j.phone));
+  const missing = (judges || []).filter((j) => !j.is_blacklisted && !(j.whatsapp || j.phone));
+  const sentCount = recipients.filter((j) => sent[j.id]).length;
+
+  async function pickImage(e) {
+    const f = e.target.files?.[0]; if (!f) return;
+    setImgBusy(true);
+    try { const r = await noticesApi.uploadFile(token, f); setImgUrl(r.url || ''); }
+    catch { setImgUrl(URL.createObjectURL(f)); }
+    finally { setImgBusy(false); if (fileRef.current) fileRef.current.value = ''; }
+  }
+  function openWa(j) {
+    const n = toWaNumber(j.whatsapp || j.phone);
+    if (!n) return;
+    window.open(`https://wa.me/${n}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+    setSent((prev) => ({ ...prev, [j.id]: true }));
+  }
+
+  return (
+    <Drawer open={open} onClose={onClose} width="max-w-2xl"
+      title="WhatsApp the judges"
+      subtitle="Opens each judge's WhatsApp chat with your message ready. Attach the letter image and send."
+      footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
+      <div className="flex flex-col gap-5">
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+          WhatsApp links can't attach the image for you. Save the letter image below to the phone or computer you're sending from, then for each judge tap <b>WhatsApp</b>, attach that image, and press send.
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-medium text-navy-800">Letter image</label>
+          <div className="flex items-start gap-3">
+            <div className="h-36 w-28 shrink-0 overflow-hidden rounded border border-slate-200 bg-slate-50">
+              {imgUrl ? <img src={asset(imgUrl)} alt="Letter" className="h-full w-full object-contain" /> : <div className="flex h-full w-full items-center justify-center text-[11px] text-slate-400">No image</div>}
+            </div>
+            <div className="text-sm">
+              <label className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50 ${imgBusy ? 'opacity-60' : ''}`}>
+                {imgBusy ? 'Uploading…' : (imgUrl ? 'Change image' : 'Upload letter image')}
+                <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={pickImage} disabled={imgBusy} />
+              </label>
+              {imgUrl && <a href={asset(imgUrl)} download className="ml-2 inline-block text-xs font-medium text-navy-600 underline">Save image</a>}
+              <p className="mt-2 text-[11px] text-slate-400">On a phone, open this panel on the phone, tap &ldquo;Save image&rdquo;, then use the WhatsApp buttons and attach it from your gallery.</p>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-medium text-navy-800">Message (the text sent with the photo)</label>
+          <textarea rows={4} value={msg} onChange={(e) => setMsg(e.target.value)}
+            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-300" />
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-sm font-medium text-navy-800">Judges ({recipients.length})</span>
+            <span className="text-xs text-slate-400">{sentCount}/{recipients.length} opened</span>
+          </div>
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {recipients.map((j) => (
+              <div key={j.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-slate-800">{j.full_name}</div>
+                  <div className="text-xs text-slate-400">{j.whatsapp || j.phone}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {sent[j.id] && <span className="text-[11px] text-emerald-600">opened</span>}
+                  <button onClick={() => openWa(j)}
+                    className="inline-flex items-center gap-1 rounded-md bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700">
+                    <MessageCircle size={13} /> WhatsApp
+                  </button>
+                </div>
+              </div>
+            ))}
+            {recipients.length === 0 && <div className="px-3 py-4 text-center text-xs text-slate-400">No judges have a WhatsApp or phone number.</div>}
+          </div>
+          {missing.length > 0 && <p className="mt-2 text-[11px] text-amber-600">{missing.length} judge(s) have no number and are not listed: {missing.map((j) => j.full_name).join(', ')}.</p>}
+        </div>
+      </div>
+    </Drawer>
+  );
+}
+
 export default function Judges() {
   const { token, user } = useAuth();
   const navigate = useNavigate();
   const canManage = MANAGE_ROLES.includes(user?.role);
+  const [waOpen, setWaOpen] = useState(false);
 
   const [judges, setJudges] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -163,6 +266,7 @@ export default function Judges() {
           <Button variant="outline" icon={Gauge} onClick={() => navigate('/admin/judging/judge-performance')}>
             Performance
           </Button>
+          {canManage && <Button variant="outline" icon={MessageCircle} onClick={() => setWaOpen(true)}>WhatsApp judges</Button>}
         </div>
       )}
     >
@@ -264,6 +368,8 @@ export default function Judges() {
             </table>
           </Card>
         )}
+
+      <WhatsAppJudges open={waOpen} onClose={() => setWaOpen(false)} judges={judges} token={token} />
 
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}
         title={editingId ? 'Edit judge' : 'New judge'}
