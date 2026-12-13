@@ -178,11 +178,11 @@ router.get('/:year_id/teacher-entries', async (req, res, next) => {
 });
 
 // GET /api/admin/awards/:year_id/teacher-entries-xlsx
-// Full list of the dance & music teacher names entered on every registration —
-// individual AND team events (team rows expanded to each team member) — with the
-// grade and points each entry received. Two sheets: Dance events, Music events.
-// Shows blanks too, so entries with no teacher (e.g. team events never given one)
-// are visible. Not filtered to finalised; the Finalised/Published columns say so.
+// Dance & music teacher names with each entry's result — built from the actual
+// results (event_results), so every row has a grade/points and the Finalised /
+// Published columns reflect the stored result. Covers individual AND team events
+// (team rows expanded to each member); the teacher is taken from the registration
+// (blank when none was entered). Two sheets: Dance events, Music events.
 router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
   try {
     const yearId = await resolveYearId(req.params.year_id);
@@ -190,45 +190,37 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
     const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
     const yearLabel = yc[0]?.event_year_label || 'ITS';
 
+    // Start from the actual results so published entries and their points always
+    // show. Using er.event_id (the event the result belongs to) keeps consolidated
+    // events correct; team results expand to each member; reg carries the teachers.
     const sql = `
-      SELECT kind, event_code, event_name, category_name, age_group_label,
-             team_name, participant, role, school, dance_teacher, music_teacher,
-             grade, rank_points, total_points, prize_place, is_finalised, is_published
-      FROM (
-        SELECT 'Individual' AS kind, e.event_code, e.event_name, c.name AS category_name,
-               ag.label AS age_group_label, NULL::text AS team_name,
-               p.full_name AS participant, NULL::text AS role, sch.name AS school,
-               reg.dance_teacher, reg.music_teacher,
-               er.grade, er.rank_points, er.total_points, er.prize_place,
-               er.is_finalised, er.is_published, c.sort_order AS cat_sort, ag.sort_order AS ag_sort
-          FROM registrations reg
-          JOIN events e ON e.id = reg.event_id
-          LEFT JOIN categories c ON c.id = e.category_id
-          LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
-          LEFT JOIN participants p ON p.id = reg.participant_id
-          LEFT JOIN schools sch ON sch.id = p.school_id
-          LEFT JOIN event_results er ON er.registration_id = reg.id
-         WHERE reg.year_id = $1 AND e.event_kind = 'individual' AND reg.participant_id IS NOT NULL
-        UNION ALL
-        SELECT 'Team' AS kind, e.event_code, e.event_name, c.name AS category_name,
-               ag.label AS age_group_label, t.team_name,
-               mp.full_name AS participant,
-               CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END AS role,
-               msch.name AS school, reg.dance_teacher, reg.music_teacher,
-               er.grade, er.rank_points, er.total_points, er.prize_place,
-               er.is_finalised, er.is_published, c.sort_order AS cat_sort, ag.sort_order AS ag_sort
-          FROM registrations reg
-          JOIN events e ON e.id = reg.event_id
-          LEFT JOIN categories c ON c.id = e.category_id
-          LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
-          JOIN teams t ON t.id = reg.team_id
-          JOIN team_members tm ON tm.team_id = t.id
-          LEFT JOIN participants mp ON mp.id = tm.participant_id
-          LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
-          LEFT JOIN event_results er ON er.registration_id = reg.id
-         WHERE reg.year_id = $1 AND e.event_kind = 'team' AND reg.team_id IS NOT NULL
-      ) u
-      ORDER BY cat_sort NULLS LAST, event_code, ag_sort NULLS LAST, team_name NULLS FIRST, participant`;
+      SELECT
+        CASE WHEN reg.team_id IS NOT NULL THEN 'Team' ELSE 'Individual' END AS kind,
+        e.event_code, e.event_name, c.name AS category_name,
+        ag.label AS age_group_label,
+        t.team_name,
+        COALESCE(mp.full_name, p.full_name) AS participant,
+        CASE WHEN reg.team_id IS NOT NULL
+             THEN CASE WHEN tm.is_captain THEN 'Captain' WHEN tm.is_substitute THEN 'Substitute' ELSE 'Member' END
+             ELSE NULL END AS role,
+        COALESCE(msch.name, psch.name) AS school,
+        reg.dance_teacher, reg.music_teacher,
+        er.grade, er.rank_points, er.total_points, er.prize_place,
+        er.is_finalised, er.is_published,
+        c.sort_order AS cat_sort, ag.sort_order AS ag_sort
+      FROM event_results er
+      JOIN registrations reg ON reg.id = er.registration_id
+      JOIN events e ON e.id = er.event_id
+      LEFT JOIN categories c ON c.id = e.category_id
+      LEFT JOIN age_groups ag ON ag.id = reg.age_group_id
+      LEFT JOIN participants p ON p.id = reg.participant_id
+      LEFT JOIN schools psch ON psch.id = p.school_id
+      LEFT JOIN teams t ON t.id = reg.team_id
+      LEFT JOIN team_members tm ON tm.team_id = t.id
+      LEFT JOIN participants mp ON mp.id = tm.participant_id
+      LEFT JOIN schools msch ON msch.id = COALESCE(mp.school_id, t.school_id)
+      WHERE reg.year_id = $1
+      ORDER BY cat_sort NULLS LAST, e.event_code, ag_sort NULLS LAST, t.team_name NULLS FIRST, participant`
     const { rows } = await pool.query(sql, [yearId]);
 
     const isDance = (c) => /natya|dance/i.test(c || '');
