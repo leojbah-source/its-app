@@ -1516,7 +1516,7 @@ router.post('/team', authenticate, async (req, res, next) => {
     }
 
     const { rows: evRows } = await client.query(
-      `SELECT e.id, e.category_id, e.event_kind, e.fee_amount, e.member_fee_amount,
+      `SELECT e.id, e.event_name, e.category_id, e.event_kind, e.fee_amount, e.member_fee_amount,
               e.min_participants_per_team, e.max_participants_per_team,
               yc.team_size_min, yc.team_size_max, c.name AS category_name
        FROM events e JOIN year_config yc ON yc.id = e.year_id
@@ -1586,11 +1586,19 @@ router.post('/team', authenticate, async (req, res, next) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'This team event has no eligible age groups configured' });
     }
-    // Teacher name (dance/song team events only): stored on the team's
-    // registration row; collected solely for the Best Teacher awards.
+    // Teacher name (dance/song team events): stored on the team's registration row,
+    // collected solely for the Best Teacher awards. Team events sit in a generic
+    // 'Team Event' category, so classify by the event name (…Song / Nadanpattu ->
+    // music; dance / Tableau / Mime -> dance); individual categories still match by
+    // category name.
     const catName = ev.category_name || '';
-    const danceTeacher = /natya|dance/i.test(catName) && teacher_name?.trim() ? teacher_name.trim() : null;
-    const musicTeacher = /sangeet|music|song/i.test(catName) && teacher_name?.trim() ? teacher_name.trim() : null;
+    const evName = ev.event_name || '';
+    const isMusicEvt = /sangeet|music|song/i.test(catName) || /song|pattu/i.test(evName);
+    const isDanceEvt = /natya|dance/i.test(catName) || /dance|tableau|mime/i.test(evName);
+    const teacherKind = isMusicEvt ? 'music' : isDanceEvt ? 'dance' : null;
+    const tName = teacher_name?.trim() ? teacher_name.trim() : null;
+    const danceTeacher = teacherKind === 'dance' ? tName : null;
+    const musicTeacher = teacherKind === 'music' ? tName : null;
     await client.query(
       `INSERT INTO registrations
          (year_id, team_id, event_id, age_group_id, category_id,

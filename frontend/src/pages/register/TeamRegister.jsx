@@ -549,7 +549,14 @@ export default function TeamRegister() {
   const deadlinePassed = config?.team_reg_deadline
     ? new Date() > new Date(config.team_reg_deadline) : false;
   const selectedEvent = teamEvents.find((e) => e.id === Number(eventId));
-  const needsTeacher = /natya|dance|sangeet|music|song/i.test(selectedEvent?.category_name || '');
+  // Team events sit in a generic 'Team Event' category, so classify by the event
+  // name to decide if (and which) teacher to ask for. Mirrors the backend.
+  const evCatName = selectedEvent?.category_name || '';
+  const evEvName = selectedEvent?.event_name || '';
+  const isMusicEvt = /sangeet|music|song/i.test(evCatName) || /song|pattu/i.test(evEvName);
+  const isDanceEvt = /natya|dance/i.test(evCatName) || /dance|tableau|mime/i.test(evEvName);
+  const needsTeacher = isMusicEvt || isDanceEvt;
+  const teacherKind = isMusicEvt ? 'Music' : 'Dance';
   const memberProblem = firstMemberIssue(members, (i, m) => `${i === 0 ? 'Team Captain' : `Member ${i + 1}`}${m.full_name ? ` (${m.full_name})` : ''}`);
   const anyMemberStarted = members.some(isStarted);
 
@@ -671,7 +678,7 @@ export default function TeamRegister() {
               {needsTeacher && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                    Teacher name (dance/song team events)
+                    {teacherKind} teacher name
                   </label>
                   <input value={teacherName}
                     onChange={(e) => setTeacherName(e.target.value)}
