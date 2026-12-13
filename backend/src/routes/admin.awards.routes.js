@@ -258,8 +258,15 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
       ORDER BY cat_sort NULLS LAST, event_code, ag_sort NULLS LAST, team_name NULLS FIRST, participant, source`;
     const { rows } = await pool.query(sql, [yearId]);
 
-    const isDance = (c) => /natya|dance/i.test(c || '');
-    const isMusic = (c) => /sangeet|music|song/i.test(c || '');
+    // Classify each row into the Dance or Music sheet. Individual events carry a
+    // Natya/Sangeet category; team events sit in a generic 'Team Event' category,
+    // so for those we read the event name (a '...Song'/Nadanpattu is music; a
+    // dance/Tableau/Mime is dance).
+    const teamCat = (c) => /team event/i.test(c || '');
+    const isMusic = (r) => /sangeet|music|song/i.test(r.category_name || '')
+      || (teamCat(r.category_name) && /song|pattu/i.test(r.event_name || ''));
+    const isDance = (r) => /natya|dance/i.test(r.category_name || '')
+      || (teamCat(r.category_name) && /dance|tableau|mime/i.test(r.event_name || ''));
     const ord = { 1: '1st', 2: '2nd', 3: '3rd' };
     const clean = (v) => (v && v !== 'NOT_APPLICABLE' && String(v).trim() ? String(v).trim() : '');
     const statusOf = (r) => (r.source === 'Scored'
@@ -292,7 +299,7 @@ router.get('/:year_id/teacher-entries-xlsx', async (req, res, next) => {
       ws.columns = cols(teacherHdr);
       const hr = ws.getRow(1); hr.font = { bold: true };
       hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
-      rows.filter((r) => pick(r.category_name)).forEach((r) => ws.addRow({
+      rows.filter((r) => pick(r)).forEach((r) => ws.addRow({
         event_code: r.event_code, event_name: r.event_name, category_name: r.category_name,
         age_group_label: r.age_group_label, kind: r.kind, team_name: r.team_name || '',
         participant: r.participant || '', role: r.role || '', school: r.school || '',
