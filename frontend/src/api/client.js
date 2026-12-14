@@ -119,6 +119,16 @@ export const awardsApi = {
   placementMismatches: (token) => request('/api/admin/results/placement-mismatches', { token }),
   championshipAwards: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/championship-awards`, { token }),
   winnerPhoto: (token, participantId, file) => { const fd = new FormData(); fd.append('file', file); return request(`/api/admin/results/winner-photo/${participantId}`, { method: 'POST', token, body: fd, isFormData: true }); },
+  finaleAwardsXlsx: async (token, yearId = 'active') => {
+    const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/finale-awards-xlsx`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
+    return res.blob();
+  },
+  finaleOrderXlsx: async (token, yearId = 'active') => {
+    const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/finale-order-xlsx`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
+    return res.blob();
+  },
   trophyCount: (token, yearId = 'active') => request(`/api/admin/awards/${yearId}/trophy-count`, { token }),
   trophyCountXlsx: async (token, yearId = 'active') => {
     const res = await fetch(`${API_BASE}/api/admin/awards/${yearId}/trophy-count-xlsx`, { headers: { Authorization: `Bearer ${token}` } });

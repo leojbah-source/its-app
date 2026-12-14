@@ -137,6 +137,158 @@ router.get('/:year_id/standings', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── Grand Finale award call-out ──────────────────────────────────────────────
+// Per age group, the individual prize winners ordered by total points (desc),
+// each with the prizes they won grouped 1st -> 2nd -> 3rd. Basis: finalised
+// individual results (same total-points basis as the age-group toppers). Team
+// prizes are awarded separately and are not included here.
+async function computeFinaleRows(yearId) {
+  const { rows: tot } = await pool.query(
+    `SELECT p.id AS pid, p.full_name, sch.name AS school,
+            ag.id AS ag_id, ag.label AS age_group_label, ag.sort_order AS ag_sort,
+            ROUND(SUM(er.total_points)::numeric, 2) AS total_points,
+            COUNT(*) FILTER (WHERE er.prize_place IN (1,2,3) AND COALESCE(er.is_disqualified,FALSE)=FALSE) AS prize_count
+       FROM event_results er
+       JOIN registrations reg ON reg.id = er.registration_id
+       JOIN participants p ON p.id = reg.participant_id
+       JOIN age_groups ag ON ag.id = reg.age_group_id
+       LEFT JOIN schools sch ON sch.id = p.school_id
+      WHERE reg.year_id = $1 AND er.is_finalised = TRUE AND reg.participant_id IS NOT NULL
+      GROUP BY p.id, p.full_name, sch.name, ag.id, ag.label, ag.sort_order
+     HAVING COUNT(*) FILTER (WHERE er.prize_place IN (1,2,3) AND COALESCE(er.is_disqualified,FALSE)=FALSE) > 0
+      ORDER BY ag.sort_order NULLS LAST, total_points DESC NULLS LAST, p.full_name`, [yearId]);
+
+  const { rows: prizes } = await pool.query(
+    `SELECT reg.participant_id AS pid, e.event_name, e.event_code, er.prize_place,
+            c.sort_order AS cat_sort
+       FROM event_results er
+       JOIN registrations reg ON reg.id = er.registration_id
+       JOIN events e ON e.id = reg.event_id
+       LEFT JOIN categories c ON c.id = e.category_id
+      WHERE reg.year_id = $1 AND er.is_finalised = TRUE AND reg.participant_id IS NOT NULL
+        AND er.prize_place IN (1,2,3) AND COALESCE(er.is_disqualified,FALSE)=FALSE
+      ORDER BY reg.participant_id, er.prize_place, c.sort_order NULLS LAST, e.event_code`, [yearId]);
+
+  const byPid = new Map();
+  for (const r of prizes) {
+    if (!byPid.has(r.pid)) byPid.set(r.pid, { 1: [], 2: [], 3: [] });
+    byPid.get(r.pid)[r.prize_place].push(r.event_name);
+  }
+  const groups = [];
+  let cur = null;
+  for (const t of tot) {
+    if (!cur || cur.ag_id !== t.ag_id) {
+      cur = { ag_id: t.ag_id, label: t.age_group_label || 'Group', ag_sort: t.ag_sort, people: [] };
+      groups.push(cur);
+    }
+    const pr = byPid.get(t.pid) || { 1: [], 2: [], 3: [] };
+    cur.people.push({
+      pid: t.pid, name: t.full_name, school: t.school || '',
+      total_points: Number(t.total_points || 0),
+      first: pr[1], second: pr[2], third: pr[3],
+      prize_count: pr[1].length + pr[2].length + pr[3].length,
+    });
+  }
+  return groups;
+}
+
+const sheetName = (s, i) => (String(s || `Group ${i + 1}`).replace(/[:\\/?*\[\]]/g, ' ').slice(0, 31) || `Group ${i + 1}`);
+
+// GET /api/admin/awards/:year_id/finale-awards-xlsx — detailed call-out sheet per
+// group: name, total points, and the prizes won (1st, then 2nd, then 3rd).
+router.get('/:year_id/finale-awards-xlsx', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
+    const yearLabel = yc[0]?.event_year_label || 'ITS';
+    const groups = await computeFinaleRows(yearId);
+
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
+    if (!groups.length) wb.addWorksheet('No winners');
+    groups.forEach((g, i) => {
+      const ws = wb.addWorksheet(sheetName(g.label, i));
+      ws.columns = [
+        { header: 'Order', key: 'order', width: 7 },
+        { header: 'Participant', key: 'name', width: 28 },
+        { header: 'School', key: 'school', width: 24 },
+        { header: 'Total pts', key: 'total', width: 10 },
+        { header: 'Prizes', key: 'count', width: 8 },
+        { header: 'First prizes (event)', key: 'first', width: 40 },
+        { header: 'Second prizes (event)', key: 'second', width: 40 },
+        { header: 'Third prizes (event)', key: 'third', width: 40 },
+      ];
+      ws.mergeCells('A1:H1');
+      ws.getCell('A1').value = `${g.label} — Prize winners by total points — ${yearLabel}`;
+      ws.getCell('A1').font = { bold: true, size: 13 };
+      const hr = ws.addRow(['Order', 'Participant', 'School', 'Total pts', 'Prizes', 'First prizes (event)', 'Second prizes (event)', 'Third prizes (event)']);
+      hr.font = { bold: true };
+      hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+      g.people.forEach((p, idx) => {
+        const row = ws.addRow({
+          order: idx + 1, name: p.name, school: p.school, total: p.total_points, count: p.prize_count,
+          first: p.first.join('; '), second: p.second.join('; '), third: p.third.join('; '),
+        });
+        ['F', 'G', 'H'].forEach((col) => { row.getCell(col).alignment = { wrapText: true, vertical: 'top' }; });
+      });
+      ws.getColumn('total').numFmt = '0.##';
+      ws.views = [{ state: 'frozen', ySplit: 2 }];
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="ITS-finale-awards-${yearLabel}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/awards/:year_id/finale-order-xlsx — volunteers' standing-order
+// list per group: just the call sequence (name, points, prize counts).
+router.get('/:year_id/finale-order-xlsx', async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId(req.params.year_id);
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
+    const yearLabel = yc[0]?.event_year_label || 'ITS';
+    const groups = await computeFinaleRows(yearId);
+
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
+    if (!groups.length) wb.addWorksheet('No winners');
+    groups.forEach((g, i) => {
+      const ws = wb.addWorksheet(sheetName(g.label, i));
+      ws.columns = [
+        { header: 'Order', key: 'order', width: 7 },
+        { header: 'Participant', key: 'name', width: 30 },
+        { header: 'School', key: 'school', width: 26 },
+        { header: 'Total pts', key: 'total', width: 10 },
+        { header: '1st', key: 'c1', width: 6 },
+        { header: '2nd', key: 'c2', width: 6 },
+        { header: '3rd', key: 'c3', width: 6 },
+        { header: 'Prizes', key: 'count', width: 8 },
+      ];
+      ws.mergeCells('A1:H1');
+      ws.getCell('A1').value = `${g.label} — Standing order (call in this order) — ${yearLabel}`;
+      ws.getCell('A1').font = { bold: true, size: 13 };
+      const hr = ws.addRow(['Order', 'Participant', 'School', 'Total pts', '1st', '2nd', '3rd', 'Prizes']);
+      hr.font = { bold: true };
+      hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+      g.people.forEach((p, idx) => ws.addRow({
+        order: idx + 1, name: p.name, school: p.school, total: p.total_points,
+        c1: p.first.length, c2: p.second.length, c3: p.third.length, count: p.prize_count,
+      }));
+      ws.getColumn('total').numFmt = '0.##';
+      ws.views = [{ state: 'frozen', ySplit: 2 }];
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="ITS-finale-standing-order-${yearLabel}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/awards/:year_id/teacher-entries?teacher=<name>
 // View-only drill-down into one teacher's finalised entries: participant/team,
 // event, age group, role (dance/music), prize and points — the rows that sum to

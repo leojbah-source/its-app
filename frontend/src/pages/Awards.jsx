@@ -4,7 +4,7 @@
 // results. Read-only view + CSV export.
 import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Download, Trophy, School, GraduationCap, Award, ChevronRight, X, Sparkles } from 'lucide-react';
+import { RefreshCw, Download, Trophy, School, GraduationCap, Award, ChevronRight, X, Sparkles, Megaphone, ListOrdered } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import ChampionshipAudit from '../components/ChampionshipAudit';
 import PlacementMismatches from '../components/PlacementMismatches';
@@ -110,6 +110,21 @@ export default function Awards() {
     finally { setDlTeachers(false); }
   }
 
+  const [dlFinale, setDlFinale] = useState(false);
+  const [dlOrder, setDlOrder] = useState(false);
+  async function downloadBlobFile(fn, name, setBusy) {
+    setBusy(true); setFlash('');
+    try {
+      const blob = await fn();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setFlash(e.message || 'Could not generate the file.'); }
+    finally { setBusy(false); }
+  }
+
   const num = (v) => Number(v || 0).toFixed(1);
 
   const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -128,6 +143,17 @@ export default function Awards() {
         <Button variant="outline" icon={Trophy} onClick={downloadTrophyXlsx} loading={dlTrophy}>Trophy order (Excel)</Button>
         <Button variant="gold" icon={Award} onClick={downloadAwardsXlsx} loading={dlAwards}>Awards (Excel)</Button>
         <Button variant="gold" icon={Sparkles} onClick={() => window.open('/admin/awards/poster', '_blank')}>Results Poster</Button>
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-slate-500">Grand Finale call-out:</span>
+        <Button variant="outline" icon={Megaphone} loading={dlFinale}
+          onClick={() => downloadBlobFile(() => awardsApi.finaleAwardsXlsx(token, 'active'), 'finale-awards.xlsx', setDlFinale)}>
+          Finale call-out (Excel)
+        </Button>
+        <Button variant="outline" icon={ListOrdered} loading={dlOrder}
+          onClick={() => downloadBlobFile(() => awardsApi.finaleOrderXlsx(token, 'active'), 'finale-standing-order.xlsx', setDlOrder)}>
+          Standing order (Excel)
+        </Button>
       </div>
 
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
