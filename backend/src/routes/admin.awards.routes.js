@@ -1232,8 +1232,7 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
       { header: 'Contact', key: 'ct', width: 14 },
       { header: 'Awards won', key: 'aw', width: 34 },
       { header: 'Group', key: 'g', width: 9 },
-      { header: 'Event', key: 'ev', width: 30 },
-      { header: 'Category', key: 'cat', width: 24 },
+      { header: 'Event', key: 'ev', width: 38 },
       { header: 'Prize', key: 'pz', width: 7 },
       { header: 'Grade', key: 'gr', width: 7 },
       { header: 'Points', key: 'pts', width: 8 },
@@ -1244,8 +1243,7 @@ router.get('/:year_id/championship-xlsx', async (req, res, next) => {
       if (!rows.length) { wt.addRow({ w: w.name, ct: contactMap.get(pid) || '', aw: awStr }); continue; }
       rows.forEach((r, i) => wt.addRow({
         w: i === 0 ? w.name : '', ct: i === 0 ? (contactMap.get(pid) || '') : '', aw: i === 0 ? awStr : '',
-        g: r.age_group || '', ev: `${r.event_code} ${r.event_name}`,
-        cat: String(r.category || '').replace(/ *\(.*\)/, ''),
+        g: r.age_group || '', ev: r.event_name,
         pz: placeLabel(r.prize_place), gr: r.grade || '', pts: r.points }));
     }
     wt.getRow(1).font = { bold: true };
