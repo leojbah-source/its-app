@@ -207,35 +207,36 @@ router.get('/:year_id/finale-awards-xlsx', async (req, res, next) => {
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
     if (!groups.length) wb.addWorksheet('No winners');
-    const ORD = { first: '1st', second: '2nd', third: '3rd' };
+    const ORD = { first: 'FIRST', second: 'SECOND', third: 'THIRD' };
     groups.forEach((g, i) => {
       const ws = wb.addWorksheet(sheetName(g.label, i));
       ws.columns = [
         { header: 'Order', key: 'order', width: 7 },
-        { header: 'Participant', key: 'name', width: 30 },
-        { header: 'School', key: 'school', width: 24 },
+        { header: 'Participant', key: 'name', width: 34 },
         { header: 'Total pts', key: 'total', width: 10 },
-        { header: 'Prize', key: 'prize', width: 8 },
-        { header: 'Event', key: 'event', width: 40 },
+        { header: 'Count', key: 'count', width: 7 },
+        { header: 'Prize', key: 'prize', width: 9 },
+        { header: 'Event', key: 'event', width: 44 },
       ];
       ws.mergeCells('A1:F1');
       ws.getCell('A1').value = `${g.label} — Prize winners by total points — ${yearLabel}`;
       ws.getCell('A1').font = { bold: true, size: 13 };
-      const hr = ws.addRow(['Order', 'Participant', 'School', 'Total pts', 'Prize', 'Event']);
+      const hr = ws.addRow(['Order', 'Participant', 'Total pts', 'Count', 'Prize', 'Event']);
       hr.font = { bold: true };
       hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
       g.people.forEach((p, idx) => {
-        // One row per prize, ordered 1st -> 2nd -> 3rd. Participant details sit on
-        // the first prize row; the first row is bold with a top border so each
-        // child is easy to find.
+        // One row per prize, ordered FIRST -> SECOND -> THIRD. Count is this child's
+        // running trophy number (its last value = how many trophies the child gets).
+        // Participant details sit on the first prize row, which is bold with a top
+        // border so each child is easy to find.
         const prizeRows = [];
         ['first', 'second', 'third'].forEach((lvl) => (p[lvl] || []).forEach((ev) => prizeRows.push({ prize: ORD[lvl], event: ev })));
         if (prizeRows.length === 0) prizeRows.push({ prize: '', event: '(no prize events)' });
         prizeRows.forEach((pr, j) => {
           const first = j === 0;
           const row = ws.addRow({
-            order: first ? idx + 1 : '', name: first ? p.name : '', school: first ? p.school : '',
-            total: first ? p.total_points : '', prize: pr.prize, event: pr.event,
+            order: first ? idx + 1 : '', name: first ? p.name : '',
+            total: first ? p.total_points : '', count: j + 1, prize: pr.prize, event: pr.event,
           });
           if (first) {
             row.eachCell((c) => { c.border = { top: { style: 'thin', color: { argb: 'FFBFC7D1' } } }; });
