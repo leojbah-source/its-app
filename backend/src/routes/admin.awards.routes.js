@@ -207,30 +207,41 @@ router.get('/:year_id/finale-awards-xlsx', async (req, res, next) => {
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
     if (!groups.length) wb.addWorksheet('No winners');
+    const ORD = { first: '1st', second: '2nd', third: '3rd' };
     groups.forEach((g, i) => {
       const ws = wb.addWorksheet(sheetName(g.label, i));
       ws.columns = [
         { header: 'Order', key: 'order', width: 7 },
-        { header: 'Participant', key: 'name', width: 28 },
+        { header: 'Participant', key: 'name', width: 30 },
         { header: 'School', key: 'school', width: 24 },
         { header: 'Total pts', key: 'total', width: 10 },
-        { header: 'Prizes', key: 'count', width: 8 },
-        { header: 'First prizes (event)', key: 'first', width: 40 },
-        { header: 'Second prizes (event)', key: 'second', width: 40 },
-        { header: 'Third prizes (event)', key: 'third', width: 40 },
+        { header: 'Prize', key: 'prize', width: 8 },
+        { header: 'Event', key: 'event', width: 40 },
       ];
-      ws.mergeCells('A1:H1');
+      ws.mergeCells('A1:F1');
       ws.getCell('A1').value = `${g.label} — Prize winners by total points — ${yearLabel}`;
       ws.getCell('A1').font = { bold: true, size: 13 };
-      const hr = ws.addRow(['Order', 'Participant', 'School', 'Total pts', 'Prizes', 'First prizes (event)', 'Second prizes (event)', 'Third prizes (event)']);
+      const hr = ws.addRow(['Order', 'Participant', 'School', 'Total pts', 'Prize', 'Event']);
       hr.font = { bold: true };
       hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
       g.people.forEach((p, idx) => {
-        const row = ws.addRow({
-          order: idx + 1, name: p.name, school: p.school, total: p.total_points, count: p.prize_count,
-          first: p.first.join('; '), second: p.second.join('; '), third: p.third.join('; '),
+        // One row per prize, ordered 1st -> 2nd -> 3rd. Participant details sit on
+        // the first prize row; the first row is bold with a top border so each
+        // child is easy to find.
+        const prizeRows = [];
+        ['first', 'second', 'third'].forEach((lvl) => (p[lvl] || []).forEach((ev) => prizeRows.push({ prize: ORD[lvl], event: ev })));
+        if (prizeRows.length === 0) prizeRows.push({ prize: '', event: '(no prize events)' });
+        prizeRows.forEach((pr, j) => {
+          const first = j === 0;
+          const row = ws.addRow({
+            order: first ? idx + 1 : '', name: first ? p.name : '', school: first ? p.school : '',
+            total: first ? p.total_points : '', prize: pr.prize, event: pr.event,
+          });
+          if (first) {
+            row.eachCell((c) => { c.border = { top: { style: 'thin', color: { argb: 'FFBFC7D1' } } }; });
+            row.getCell('name').font = { bold: true };
+          }
         });
-        ['F', 'G', 'H'].forEach((col) => { row.getCell(col).alignment = { wrapText: true, vertical: 'top' }; });
       });
       ws.getColumn('total').numFmt = '0.##';
       ws.views = [{ state: 'frozen', ySplit: 2 }];
