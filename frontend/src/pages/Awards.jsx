@@ -143,6 +143,7 @@ export default function Awards() {
         <Button variant="outline" icon={Trophy} onClick={downloadTrophyXlsx} loading={dlTrophy}>Trophy order (Excel)</Button>
         <Button variant="gold" icon={Award} onClick={downloadAwardsXlsx} loading={dlAwards}>Awards (Excel)</Button>
         <Button variant="gold" icon={Sparkles} onClick={() => window.open('/admin/awards/poster', '_blank')}>Results Poster</Button>
+        <Button variant="outline" icon={Trophy} onClick={() => window.open('/admin/finale-distribution', '_blank')}>Trophy distribution (live)</Button>
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500">Grand Finale call-out:</span>

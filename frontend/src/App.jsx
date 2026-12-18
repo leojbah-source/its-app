@@ -24,6 +24,7 @@ import Assignment from './pages/judging/Assignment';
 import Results from './pages/judging/Results';
 import WinnersPoster from './pages/judging/WinnersPoster';
 import AwardsPoster from './pages/AwardsPoster';
+import FinaleDistribution from './pages/FinaleDistribution';
 import MediaResults from './pages/judging/MediaResults';
 import Videography from './pages/judging/Videography';
 import ResultSheet from './pages/judging/ResultSheet';
@@ -176,6 +177,10 @@ export default function App() {
               <Route
                 path="/admin/awards/poster"
                 element={<ProtectedRoute allowedRoles={['SuperAdmin', 'Chairman']}><AwardsPoster /></ProtectedRoute>}
+              />
+              <Route
+                path="/admin/finale-distribution"
+                element={<ProtectedRoute allowedRoles={[...ORG, 'Admin', 'Registrar', 'Accountant', 'Media', 'EventStaff', 'Viewer']}><FinaleDistribution /></ProtectedRoute>}
               />
               <Route
                 path="/admin/judging/judge-certificates/:eventId"

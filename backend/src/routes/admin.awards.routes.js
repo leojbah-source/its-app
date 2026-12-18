@@ -1298,6 +1298,9 @@ router.get('/:year_id/championship-awards', async (req, res, next) => {
 });
 
 module.exports = router;
+module.exports.computeFinaleRows = computeFinaleRows;
+module.exports.computeChampionship = computeChampionship;
+module.exports.resolveYearId = resolveYearId;
 
 
 

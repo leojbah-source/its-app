@@ -779,3 +779,10 @@ export { ApiError };
 export const securityApi = {
   audit: (token) => request('/api/admin/security/audit', { token }),
 };
+
+// Grand Finale trophy distribution — live board + attendance.
+export const finaleApi = {
+  distribution: (token) => request('/api/admin/finale/distribution', { token }),
+  setAttendance: (token, participant_id, status) =>
+    request('/api/admin/finale/attendance', { method: 'POST', token, body: { participant_id, status } }),
+};
