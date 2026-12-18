@@ -14,6 +14,7 @@ router.use(authenticate);
 
 const viewRoles = ['SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'Registrar', 'Accountant', 'EventStaff', 'Media', 'Viewer'];
 const editRoles = ['SuperAdmin', 'Chairman', 'Coordinator', 'Admin', 'EventStaff'];
+const resetRoles = ['SuperAdmin', 'Chairman', 'Coordinator'];
 
 function titleMap(d) {
   const m = new Map();
@@ -57,7 +58,7 @@ router.get('/distribution', requireRole(...viewRoles), async (req, res, next) =>
         status: attMap.get(p.pid) || 'present',
       })),
     }));
-    res.json({ year_id: yearId, groups: out, can_edit: editRoles.includes(req.user.role) });
+    res.json({ year_id: yearId, groups: out, can_edit: editRoles.includes(req.user.role), can_reset: resetRoles.includes(req.user.role) });
   } catch (err) { next(err); }
 });
 
@@ -76,6 +77,17 @@ router.post('/attendance', requireRole(...editRoles), async (req, res, next) => 
        DO UPDATE SET status = EXCLUDED.status, updated_at = NOW(), updated_by = EXCLUDED.updated_by`,
       [yearId, pid, status, req.user.id]);
     res.json({ ok: true, participant_id: pid, status });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/finale/attendance/reset — clear all finale attendance (e.g.
+// between rehearsal and the real ceremony). Everyone goes back to Present.
+router.post('/attendance/reset', requireRole(...resetRoles), async (req, res, next) => {
+  try {
+    const yearId = await resolveYearId('active');
+    if (!yearId) return res.status(400).json({ error: 'No active year' });
+    const r = await pool.query(`DELETE FROM finale_attendance WHERE year_id = $1`, [yearId]);
+    res.json({ ok: true, cleared: r.rowCount });
   } catch (err) { next(err); }
 });
 

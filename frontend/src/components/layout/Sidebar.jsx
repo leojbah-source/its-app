@@ -32,6 +32,7 @@ export const NAV_ITEMS = [
   { to: '/admin/judging/judges', label: 'Judges', icon: Gavel, active: true, roles: ['SuperAdmin', 'Chairman'] },
   { to: '/admin/judging/results', label: 'Results', icon: Award, active: true, roles: ['SuperAdmin', 'Chairman'] },
   { to: '/admin/awards', label: 'Awards', icon: Trophy, active: true, roles: ['SuperAdmin', 'Chairman'] },
+  { to: '/admin/finale-distribution', label: 'Trophy distribution', icon: Sparkles, active: true, roles: ADMIN_AREA_ROLES },
   { to: '/admin/media', label: 'Results & posters', icon: Trophy, active: true, roles: ['Media'] },
   { to: '/admin/video', label: 'Videography', icon: Video, active: true, roles: ['Media', 'SuperAdmin', 'Admin', 'Coordinator', 'Chairman', 'Viewer'] },
   { to: '/admin/notices', label: 'Notices', icon: Megaphone, active: true, roles: ['SuperAdmin', 'Chairman'] },

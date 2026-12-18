@@ -5,7 +5,7 @@
 // on stage stay in the list but are highlighted. Absent winners stay in place,
 // flagged in red.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Trophy, Check, X, Award, Users } from 'lucide-react';
+import { RefreshCw, Trophy, Check, X, Award, Users, RotateCcw } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -23,6 +23,7 @@ export default function FinaleDistribution() {
   const [active, setActive] = useState(null);
   const [showEvents, setShowEvents] = useState(false);
   const [savingPid, setSavingPid] = useState(null);
+  const [resetting, setResetting] = useState(false);
   const busy = useRef(false);
 
   const load = useCallback(async () => {
@@ -52,13 +53,24 @@ export default function FinaleDistribution() {
     finally { setSavingPid(null); }
   }
 
+  async function resetAll() {
+    if (!window.confirm('Reset attendance for ALL groups? Everyone goes back to Present. Use this to clear the board between rehearsal and the ceremony.')) return;
+    setResetting(true);
+    try { await finaleApi.resetAttendance(token); await load(); }
+    catch (e) { setError(e.message || 'Could not reset attendance.'); }
+    finally { setResetting(false); }
+  }
+
   const present = group ? group.people.filter((p) => p.status !== 'absent').length : 0;
   const absent = group ? group.people.filter((p) => p.status === 'absent').length : 0;
   const trophies = group ? group.people.reduce((n, p) => n + (p.prize_count || 0), 0) : 0;
 
   return (
     <AdminLayout title="Trophy distribution" subtitle="Live call order per group, by total points. Mark attendance; the MCs and trophy table see it update automatically."
-      actions={<Button variant="outline" icon={RefreshCw} onClick={load}>Refresh</Button>}>
+      actions={<div className="flex gap-2">
+        {data?.can_reset && <Button variant="outline" icon={RotateCcw} loading={resetting} onClick={resetAll}>Reset attendance</Button>}
+        <Button variant="outline" icon={RefreshCw} onClick={load}>Refresh</Button>
+      </div>}>
       {error && <ErrorBanner message={error} />}
       {loading && !data ? <Card><PageLoader label="Loading…" /></Card> : !data?.groups.length ? (
         <Card><div className="p-8 text-center text-sm text-slate-500">No prize winners found yet.</div></Card>

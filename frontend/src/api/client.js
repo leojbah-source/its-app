@@ -785,4 +785,5 @@ export const finaleApi = {
   distribution: (token) => request('/api/admin/finale/distribution', { token }),
   setAttendance: (token, participant_id, status) =>
     request('/api/admin/finale/attendance', { method: 'POST', token, body: { participant_id, status } }),
+  resetAttendance: (token) => request('/api/admin/finale/attendance/reset', { method: 'POST', token, body: {} }),
 };
