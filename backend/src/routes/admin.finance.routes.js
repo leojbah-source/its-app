@@ -345,4 +345,183 @@ router.get('/export', requireRole(...staffRoles), async (req, res, next) => {
   }
 });
 
+// GET /api/admin/finance/statement-xlsx?year_id= — comprehensive Financial
+// Statement: a summary sheet that nets every money stream (registration fees,
+// videography, sponsors/other cash, in-kind, refunds, expenses) plus a detail
+// sheet for each. Totals reconcile with the Finance summary; refunds are netted.
+router.get('/statement-xlsx', requireRole(...staffRoles), async (req, res, next) => {
+  try {
+    const yearId = req.query.year_id;
+    if (!yearId) return res.status(400).json({ error: 'year_id query parameter is required' });
+    const { rows: yc } = await pool.query(`SELECT event_year_label FROM year_config WHERE id = $1`, [yearId]);
+    const yearLabel = (yc[0] && yc[0].event_year_label) || 'ITS';
+
+    const [pays, vids, inc, refs, exps] = await Promise.all([
+      pool.query(`SELECT pm.created_at::date AS date, pm.method::text AS method, pm.amount, pm.reference,
+                         COALESCE(p.full_name,'') AS participant
+                    FROM payments pm LEFT JOIN participants p ON p.id = pm.participant_id
+                   WHERE pm.year_id = $1 AND pm.status = 'confirmed' ORDER BY pm.created_at`, [yearId]),
+      pool.query(`SELECT vr.collected_at::date AS date, vr.amount, vr.payment_method AS method,
+                         COALESCE(p.full_name,'') AS participant, COALESCE(e.event_name,'') AS event
+                    FROM video_requests vr
+                    JOIN registrations r ON r.id = vr.registration_id
+                    LEFT JOIN participants p ON p.id = r.participant_id
+                    LEFT JOIN events e ON e.id = vr.event_id
+                   WHERE vr.year_id = $1 ORDER BY vr.collected_at`, [yearId]),
+      pool.query(`SELECT date, COALESCE(source,'') AS source, COALESCE(item,'') AS item,
+                         COALESCE(notes,'') AS notes, kind, amount
+                    FROM finance_income WHERE year_id = $1 ORDER BY date`, [yearId]),
+      pool.query(`SELECT rf.refunded_at AS date, COALESCE(p.full_name,'') AS participant,
+                         COALESCE(rf.events_withdrawn,'') AS events, COALESCE(rf.method,'') AS method,
+                         rf.refund_amount AS amount
+                    FROM refunds rf JOIN participants p ON p.id = rf.participant_id
+                   WHERE rf.year_id = $1 AND rf.status = 'confirmed' ORDER BY rf.refunded_at`, [yearId]),
+      pool.query(`SELECT e.date, COALESCE(h.name,'Uncategorised') AS head, COALESCE(e.vendor,'') AS vendor,
+                         COALESCE(e.notes,'') AS notes, e.amount
+                    FROM finance_expenses e LEFT JOIN finance_expense_heads h ON h.id = e.expense_head_id
+                   WHERE e.year_id = $1 ORDER BY h.name, e.date`, [yearId]),
+    ]);
+
+    const num = (v) => Number(v) || 0;
+    const sumBy = (rows, pred) => rows.filter(pred).reduce((s, r) => s + num(r.amount), 0);
+    const reg = {
+      cash: sumBy(pays.rows, (r) => r.method === 'cash'),
+      benefitpay: sumBy(pays.rows, (r) => r.method === 'benefitpay'),
+      bank: sumBy(pays.rows, (r) => r.method === 'bank_transfer'),
+    };
+    reg.total = reg.cash + reg.benefitpay + reg.bank;
+    const video = {
+      cash: sumBy(vids.rows, (r) => r.method === 'cash'),
+      benefitpay: sumBy(vids.rows, (r) => r.method === 'benefitpay'),
+    };
+    video.total = video.cash + video.benefitpay;
+    const otherCash = sumBy(inc.rows, (r) => r.kind === 'cash');
+    const inKind = sumBy(inc.rows, (r) => r.kind === 'in_kind');
+    const refundsTotal = refs.rows.reduce((s, r) => s + num(r.amount), 0);
+    // expenses by head
+    const headMap = new Map();
+    for (const e of exps.rows) headMap.set(e.head, (headMap.get(e.head) || 0) + num(e.amount));
+    const totalExpenses = [...headMap.values()].reduce((a, b) => a + b, 0);
+
+    const totalCashIncome = reg.total + video.total + otherCash;
+    const netAfterRefunds = totalCashIncome - refundsTotal;
+    const netBalance = netAfterRefunds - totalExpenses;
+
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
+    const MONEY = '#,##0.000';
+    const ws = wb.addWorksheet('Statement');
+    ws.columns = [{ width: 46 }, { width: 18 }, { width: 18 }];
+    const title = ws.addRow([`Financial Statement — ${yearLabel}`]);
+    title.font = { bold: true, size: 15 }; ws.mergeCells(`A${title.number}:C${title.number}`);
+    ws.addRow([`Generated ${new Date().toISOString().slice(0, 10)} · all amounts in BHD`]).font = { italic: true, color: { argb: 'FF666666' } };
+    ws.addRow([]);
+    const section = (t) => { const r = ws.addRow([t]); r.font = { bold: true, size: 12 }; r.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; ws.mergeCells(`A${r.number}:C${r.number}`); };
+    const line = (label, amount, opts = {}) => {
+      const r = ws.addRow([label, '', amount]);
+      r.getCell(3).numFmt = MONEY;
+      if (opts.bold) { r.getCell(1).font = { bold: true }; r.getCell(3).font = { bold: true }; }
+      if (opts.indent) r.getCell(1).alignment = { indent: 1 };
+      if (opts.top) r.getCell(3).border = { top: { style: 'thin' } };
+      return r;
+    };
+
+    section('INCOME (cash received)');
+    line('Registration fees — Cash', reg.cash, { indent: 1 });
+    line('Registration fees — BenefitPay', reg.benefitpay, { indent: 1 });
+    line('Registration fees — Bank transfer', reg.bank, { indent: 1 });
+    line('Registration fees — subtotal', reg.total, { bold: true, top: true });
+    line('Videography collections — Cash', video.cash, { indent: 1 });
+    line('Videography collections — BenefitPay', video.benefitpay, { indent: 1 });
+    line('Videography collections — subtotal', video.total, { bold: true, top: true });
+    line('Sponsors / other cash income', otherCash, { indent: 1 });
+    line('TOTAL CASH INCOME (A)', totalCashIncome, { bold: true, top: true });
+    ws.addRow([]);
+    section('LESS: REFUNDS PAID');
+    line('Refunds (confirmed) (B)', refundsTotal, { bold: true });
+    line('NET CASH RECEIVED (A − B)', netAfterRefunds, { bold: true, top: true });
+    ws.addRow([]);
+    section('EXPENSES');
+    for (const [head, amt] of [...headMap.entries()].sort((a, b) => a[0].localeCompare(b[0]))) line(head, amt, { indent: 1 });
+    line('TOTAL EXPENSES (C)', totalExpenses, { bold: true, top: true });
+    ws.addRow([]);
+    section('NET BALANCE');
+    line('NET BALANCE (A − B − C)', netBalance, { bold: true });
+    ws.addRow([]);
+    section('MEMO (non-cash)');
+    line('In-kind contributions (sponsored goods/services)', inKind, { indent: 1 });
+
+    // Detail sheets
+    const detail = (name, cols, rows, mapper, totalKey = 'amount') => {
+      const d = wb.addWorksheet(name);
+      d.columns = cols;
+      const hr = d.getRow(1); hr.font = { bold: true };
+      hr.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+      let tot = 0;
+      rows.forEach((r) => { const o = mapper(r); d.addRow(o); tot += num(o[totalKey]); });
+      const tr = d.addRow(mapper.totalRow ? mapper.totalRow(tot) : {});
+      tr.font = { bold: true };
+      const amtCol = cols.find((c) => c.key === totalKey);
+      if (amtCol) d.getColumn(totalKey).numFmt = MONEY;
+      d.views = [{ state: 'frozen', ySplit: 1 }];
+      return d;
+    };
+
+    const payCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Participant', key: 'participant', width: 28 },
+      { header: 'Method', key: 'method', width: 14 }, { header: 'Reference', key: 'reference', width: 18 },
+      { header: 'Amount (BHD)', key: 'amount', width: 14 }];
+    const payMap = (r) => ({ date: r.date, participant: r.participant, method: r.method, reference: r.reference || '', amount: num(r.amount) });
+    payMap.totalRow = (t) => ({ participant: 'TOTAL', amount: t });
+    detail('Registration payments', payCols, pays.rows, payMap);
+
+    const vidCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Participant', key: 'participant', width: 28 },
+      { header: 'Event', key: 'event', width: 28 }, { header: 'Method', key: 'method', width: 12 },
+      { header: 'Amount (BHD)', key: 'amount', width: 14 }];
+    const vidMap = (r) => ({ date: r.date, participant: r.participant, event: r.event, method: r.method, amount: num(r.amount) });
+    vidMap.totalRow = (t) => ({ participant: 'TOTAL', amount: t });
+    detail('Video collections', vidCols, vids.rows, vidMap);
+
+    const cashInc = inc.rows.filter((r) => r.kind === 'cash');
+    const incCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Source', key: 'source', width: 30 },
+      { header: 'Notes', key: 'notes', width: 30 }, { header: 'Amount (BHD)', key: 'amount', width: 14 }];
+    const incMap = (r) => ({ date: r.date, source: r.source, notes: r.notes, amount: num(r.amount) });
+    incMap.totalRow = (t) => ({ source: 'TOTAL', amount: t });
+    detail('Other income (sponsors)', incCols, cashInc, incMap);
+
+    const kindInc = inc.rows.filter((r) => r.kind === 'in_kind');
+    const kindCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Source', key: 'source', width: 26 },
+      { header: 'Item', key: 'item', width: 26 }, { header: 'Notes', key: 'notes', width: 24 },
+      { header: 'Value (BHD)', key: 'amount', width: 14 }];
+    const kindMap = (r) => ({ date: r.date, source: r.source, item: r.item, notes: r.notes, amount: num(r.amount) });
+    kindMap.totalRow = (t) => ({ source: 'TOTAL', amount: t });
+    detail('In-kind', kindCols, kindInc, kindMap);
+
+    const refCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Participant', key: 'participant', width: 28 },
+      { header: 'Events withdrawn', key: 'events', width: 30 }, { header: 'Method', key: 'method', width: 12 },
+      { header: 'Refund (BHD)', key: 'amount', width: 14 }];
+    const refMap = (r) => ({ date: r.date, participant: r.participant, events: r.events, method: r.method, amount: num(r.amount) });
+    refMap.totalRow = (t) => ({ participant: 'TOTAL', amount: t });
+    detail('Refunds', refCols, refs.rows, refMap);
+
+    const expCols = [
+      { header: 'Date', key: 'date', width: 12 }, { header: 'Head', key: 'head', width: 24 },
+      { header: 'Vendor', key: 'vendor', width: 24 }, { header: 'Notes', key: 'notes', width: 28 },
+      { header: 'Amount (BHD)', key: 'amount', width: 14 }];
+    const expMap = (r) => ({ date: r.date, head: r.head, vendor: r.vendor, notes: r.notes, amount: num(r.amount) });
+    expMap.totalRow = (t) => ({ head: 'TOTAL', amount: t });
+    detail('Expenses', expCols, exps.rows, expMap);
+
+    const buf = await wb.xlsx.writeBuffer();
+    const label = String(yearLabel).replace(/[^A-Za-z0-9]+/g, '-');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="financial-statement-${label}.xlsx"`);
+    res.send(Buffer.from(buf));
+  } catch (err) { next(err); }
+});
+
 module.exports = router;

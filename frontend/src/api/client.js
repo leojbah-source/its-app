@@ -197,6 +197,11 @@ export const financeApi = {
   addHead: (token, body) => request('/api/admin/finance/expense-heads', { method: 'POST', token, body }),
   deleteHead: (token, id) => request(`/api/admin/finance/expense-heads/${id}`, { method: 'DELETE', token }),
   exportCsv: (token, yearId, type) => request(`/api/admin/finance/export${qs({ year_id: yearId, type })}`, { token }),
+  statementXlsx: async (token, yearId) => {
+    const res = await fetch(`${API_BASE}/api/admin/finance/statement-xlsx${qs({ year_id: yearId })}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
+    return res.blob();
+  },
 };
 
 // Payment & refund verification (accountant / Chairman / Admin).

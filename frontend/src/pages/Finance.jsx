@@ -22,6 +22,7 @@ export default function Finance() {
   const [heads, setHeads] = useState([]);
   const [videoFin, setVideoFin] = useState(null);
   const [dlVideo, setDlVideo] = useState(false);
+  const [dlStmt, setDlStmt] = useState(false);
   const [loading, setLoading] = useState(true);
   const [flash, setFlash] = useState('');
 
@@ -78,6 +79,18 @@ export default function Finance() {
       a.href = url; a.download = `finance-${type || 'ledger'}.csv`; a.click();
       URL.revokeObjectURL(url);
     } catch (e) { setFlash(e.message); }
+  }
+  async function downloadStatement() {
+    setDlStmt(true); setFlash('');
+    try {
+      const blob = await financeApi.statementXlsx(token, yearId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'financial-statement.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setFlash(e.message || 'Could not generate the statement.'); }
+    finally { setDlStmt(false); }
   }
   async function downloadVideoXlsx() {
     setDlVideo(true);
@@ -194,6 +207,7 @@ export default function Finance() {
       )}
 
       <div className="mb-2 flex flex-wrap justify-end gap-2">
+        <Button variant="gold" icon={Download} loading={dlStmt} onClick={downloadStatement}>Financial Statement (Excel)</Button>
         <Button variant="outline" icon={Download} onClick={() => exportCsv('income')}>Income CSV</Button>
         <Button variant="outline" icon={Download} onClick={() => exportCsv('expenses')}>Expenses CSV</Button>
         <Button variant="outline" icon={Download} onClick={() => exportCsv()}>Ledger CSV</Button>
