@@ -241,7 +241,10 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
               COALESCE(NULLIF(t.captain_phone,''), NULLIF(p.guardian_phone,''), NULLIF(pu.phone,''), NULLIF(pu.whatsapp_number,'')) AS contact,
               (SELECT to_char(MIN(s.event_date), 'YYYY-MM-DD') FROM schedule s
                 WHERE s.event_id = vr.event_id
-                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS event_date
+                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS event_date,
+              (SELECT MIN(s.start_time) FROM schedule s
+                WHERE s.event_id = vr.event_id
+                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS start_time
        FROM video_requests vr
        JOIN registrations r ON r.id = vr.registration_id
        LEFT JOIN participants p ON p.id = r.participant_id
@@ -260,7 +263,7 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
                SELECT 1 FROM schedule s2 WHERE s2.event_id = vr.event_id
                 AND ag.code = ANY(string_to_array(replace(COALESCE(s2.age_groups, ''), ' ', ''), ','))
                 AND to_char(s2.event_date, 'YYYY-MM-DD') = $5))
-       ORDER BY event_date NULLS LAST, e.event_code, ag.sort_order, ca.chest_number NULLS LAST, name`,
+       ORDER BY event_date NULLS LAST, start_time NULLS LAST, e.event_code, ag.sort_order, ca.chest_number NULLS LAST, name`,
       [yearId, eventId, ageGroupId, recordedFilter, dateFilter]);
 
     if (req.query.format === 'csv') {
@@ -327,7 +330,13 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
               ca.chest_number, COALESCE(p.full_name, t.team_name) AS name,
               COALESCE(NULLIF(t.captain_phone,''), NULLIF(p.guardian_phone,''), NULLIF(pu.phone,''), NULLIF(pu.whatsapp_number,'')) AS contact,
               vr.payment_method, vr.amount, vr.recorded,
-              cu.full_name AS collected_by, ru.full_name AS recorded_by
+              cu.full_name AS collected_by, ru.full_name AS recorded_by,
+              (SELECT to_char(MIN(s.event_date), 'YYYY-MM-DD') FROM schedule s
+                WHERE s.event_id = vr.event_id
+                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS event_date,
+              (SELECT MIN(s.start_time) FROM schedule s
+                WHERE s.event_id = vr.event_id
+                  AND ag.code = ANY(string_to_array(replace(COALESCE(s.age_groups, ''), ' ', ''), ','))) AS start_time
          FROM video_requests vr
          JOIN registrations r ON r.id = vr.registration_id
          LEFT JOIN participants p ON p.id = r.participant_id
@@ -339,12 +348,13 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
          LEFT JOIN users ru ON ru.id = vr.recorded_by
          LEFT JOIN users pu ON pu.id = COALESCE(p.created_by, t.created_by)
         WHERE vr.year_id = $1
-        ORDER BY e.event_code, ag.sort_order NULLS LAST, ca.chest_number NULLS LAST, name`, [yearId]);
+        ORDER BY event_date NULLS LAST, start_time NULLS LAST, e.event_code, ag.sort_order NULLS LAST, ca.chest_number NULLS LAST, name`, [yearId]);
 
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook(); wb.creator = 'KCA ITS'; wb.created = new Date();
     const ws = wb.addWorksheet('Collections');
     ws.columns = [
+      { header: 'Event date', key: 'event_date', width: 12 },
       { header: 'Event', key: 'event', width: 30 },
       { header: 'Age Group', key: 'ag', width: 11 },
       { header: 'Chest', key: 'chest', width: 8 },
@@ -363,7 +373,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
       const amt = Number(r.amount || 0); total += amt;
       if (r.payment_method === 'benefitpay') bp += amt; else cash += amt;
       ws.addRow({
-        event: `${r.event_code || ''} ${r.event_name || ''}`.trim(), ag: r.age_group || '',
+        event_date: r.event_date || '', event: `${r.event_code || ''} ${r.event_name || ''}`.trim(), ag: r.age_group || '',
         chest: r.chest_number ?? '', name: String(r.name || '').toUpperCase(),
         contact: r.contact || '',
         method: r.payment_method === 'benefitpay' ? 'BenefitPay' : 'Cash', amount: amt,
@@ -373,7 +383,7 @@ router.get('/collections-xlsx', requireRole(...viewRoles), async (req, res, next
     });
     ws.getRow(1).font = { bold: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    ws.autoFilter = { from: 'A1', to: 'K1' };
+    ws.autoFilter = { from: 'A1', to: 'L1' };
     const r3 = (n) => Math.round(n * 1000) / 1000;
     const totRow = ws.addRow({ name: 'TOTAL', amount: r3(total) }); totRow.font = { bold: true };
 
