@@ -64,6 +64,9 @@ export default function Payments() {
     try { await paymentsApi.reject(token, r.id, reason.trim()); setFlash('Payment rejected.'); load(yearId, tab, status, q); }
     catch (e) { setFlash(e.message); }
   }
+  // Patch a refund row in place so the view does not jump to the top on reload.
+  const patchRefund = (id, changes) => setRows((rs) => rs.map((x) => (x.id === id ? { ...x, ...changes } : x)));
+
   function confirmRefund(r) {
     setCm({ mode: 'single', refund: r, amount: String(r.original_amount ?? r.refund_amount ?? ''), method: r.method || 'cash', refunded_at: '' });
   }
@@ -79,12 +82,12 @@ export default function Payments() {
   }
   async function rejectRefund(r) {
     if (!window.confirm(`Reject the refund request for ${r.participant_name}?`)) return;
-    try { await paymentsApi.refundReject(token, r.id); setFlash('Refund rejected.'); load(yearId, tab, status, q); }
+    try { await paymentsApi.refundReject(token, r.id); patchRefund(r.id, { status: 'rejected' }); setFlash('Refund rejected.'); }
     catch (e) { setFlash(e.message); }
   }
   async function reopenRefund(r) {
     if (!window.confirm(`Undo this ${r.status} refund for ${r.participant_name} and set it back to pending? You can then reject or re-confirm it.`)) return;
-    try { await paymentsApi.refundReopen(token, r.id); setFlash('Refund reopened \u2014 now pending.'); load(yearId, tab, status, q); }
+    try { await paymentsApi.refundReopen(token, r.id); patchRefund(r.id, { status: 'pending', refunded_at: null }); setFlash('Refund reopened \u2014 now pending.'); }
     catch (e) { setFlash(e.message || 'Could not reopen the refund.'); }
   }
 
@@ -98,19 +101,21 @@ export default function Payments() {
     e.preventDefault();
     if (!cm) return;
     try {
+      const when = cm.refunded_at || new Date().toISOString().slice(0, 10);
       if (cm.mode === 'single') {
         if (!(Number(cm.amount) > 0)) { setFlash('Enter a positive amount.'); return; }
         await paymentsApi.refundConfirm(token, cm.refund.id, { refund_amount: Number(cm.amount), method: cm.method, refunded_at: cm.refunded_at || undefined });
+        patchRefund(cm.refund.id, { status: 'confirmed', refund_amount: Number(cm.amount), method: cm.method, refunded_at: when });
         setFlash(`Refund of ${money(cm.amount)} confirmed for ${cm.refund.participant_name}.`);
       } else {
         for (const r of cm.items) {
           // eslint-disable-next-line no-await-in-loop
           await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(r.refund_amount ?? r.original_amount), method: cm.method, refunded_at: cm.refunded_at || undefined });
+          patchRefund(r.id, { status: 'confirmed', method: cm.method, refunded_at: when });
         }
         setFlash(`Confirmed ${cm.items.length} refund(s) for ${cm.group.name}.`);
       }
       setCm(null);
-      load(yearId, tab, status, q);
     } catch (err) { setFlash(err.message || 'Could not confirm the refund.'); }
   }
   async function downloadRefunds() {
