@@ -82,6 +82,11 @@ export default function Payments() {
     try { await paymentsApi.refundReject(token, r.id); setFlash('Refund rejected.'); load(yearId, tab, status, q); }
     catch (e) { setFlash(e.message); }
   }
+  async function reopenRefund(r) {
+    if (!window.confirm(`Undo this ${r.status} refund for ${r.participant_name} and set it back to pending? You can then reject or re-confirm it.`)) return;
+    try { await paymentsApi.refundReopen(token, r.id); setFlash('Refund reopened \u2014 now pending.'); load(yearId, tab, status, q); }
+    catch (e) { setFlash(e.message || 'Could not reopen the refund.'); }
+  }
 
   function confirmAllFor(g) {
     const pend = g.items.filter((r) => r.status === 'pending');
@@ -334,7 +339,10 @@ export default function Payments() {
                               <div className="flex justify-end gap-1">
                                 <Button variant="primary" icon={Check} onClick={() => confirmRefund(r)}>Confirm</Button>
                                 <Button variant="outline" icon={X} onClick={() => rejectRefund(r)}>Reject</Button>
-                              </div>) : null}</td>
+                              </div>
+                            ) : (
+                              <Button variant="outline" icon={Undo2} onClick={() => reopenRefund(r)}>Undo</Button>
+                            )}</td>
                           </tr>
                         ))}
                       </tbody>

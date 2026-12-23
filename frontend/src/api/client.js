@@ -234,6 +234,7 @@ export const paymentsApi = {
   refunds: (token, { yearId, status } = {}) => request(`/api/admin/refunds${qs({ year_id: yearId, status })}`, { token }),
   refundConfirm: (token, id, body) => request(`/api/admin/refunds/${id}/confirm`, { method: 'POST', token, body }),
   refundReject: (token, id) => request(`/api/admin/refunds/${id}/reject`, { method: 'POST', token, body: {} }),
+  refundReopen: (token, id) => request(`/api/admin/refunds/${id}/reopen`, { method: 'POST', token, body: {} }),
   refundCreate: (token, body) => request('/api/admin/refunds', { method: 'POST', token, body }),
 };
 
