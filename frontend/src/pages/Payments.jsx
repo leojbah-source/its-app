@@ -33,6 +33,7 @@ export default function Payments() {
   const [refSearch, setRefSearch] = useState('');
   const [refGroup, setRefGroup] = useState('');
   const [expanded, setExpanded] = useState({});
+  const [cm, setCm] = useState(null); // confirm-refund modal: { mode:'single'|'all', ... }
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [flash, setFlash] = useState('');
@@ -63,13 +64,8 @@ export default function Payments() {
     try { await paymentsApi.reject(token, r.id, reason.trim()); setFlash('Payment rejected.'); load(yearId, tab, status, q); }
     catch (e) { setFlash(e.message); }
   }
-  async function confirmRefund(r) {
-    const amtStr = window.prompt(`Refund for ${r.participant_name} — amount (BD):`, String(r.original_amount ?? r.refund_amount ?? ''));
-    if (amtStr == null) return;
-    const method = window.prompt('Refund method: cash / benefitpay / bank_transfer', 'cash');
-    if (method == null) return;
-    try { await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(amtStr), method: method.trim() }); setFlash('Refund confirmed.'); load(yearId, tab, status, q); }
-    catch (e) { setFlash(e.message); }
+  function confirmRefund(r) {
+    setCm({ mode: 'single', refund: r, amount: String(r.original_amount ?? r.refund_amount ?? ''), method: r.method || 'cash', refunded_at: '' });
   }
   async function addRefund(e) {
     e.preventDefault();
@@ -87,19 +83,30 @@ export default function Payments() {
     catch (e) { setFlash(e.message); }
   }
 
-  async function confirmAllFor(g) {
+  function confirmAllFor(g) {
     const pend = g.items.filter((r) => r.status === 'pending');
     if (!pend.length) return;
-    const method = window.prompt(`Confirm ${pend.length} refund(s) for ${g.name} — method: cash / benefitpay / bank_transfer`, 'cash');
-    if (method == null) return;
+    setCm({ mode: 'all', group: g, items: pend, method: 'cash', refunded_at: '' });
+  }
+
+  async function submitConfirm(e) {
+    e.preventDefault();
+    if (!cm) return;
     try {
-      for (const r of pend) {
-        // eslint-disable-next-line no-await-in-loop
-        await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(r.refund_amount ?? r.original_amount), method: method.trim() });
+      if (cm.mode === 'single') {
+        if (!(Number(cm.amount) > 0)) { setFlash('Enter a positive amount.'); return; }
+        await paymentsApi.refundConfirm(token, cm.refund.id, { refund_amount: Number(cm.amount), method: cm.method, refunded_at: cm.refunded_at || undefined });
+        setFlash(`Refund of ${money(cm.amount)} confirmed for ${cm.refund.participant_name}.`);
+      } else {
+        for (const r of cm.items) {
+          // eslint-disable-next-line no-await-in-loop
+          await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(r.refund_amount ?? r.original_amount), method: cm.method, refunded_at: cm.refunded_at || undefined });
+        }
+        setFlash(`Confirmed ${cm.items.length} refund(s) for ${cm.group.name}.`);
       }
-      setFlash(`Confirmed ${pend.length} refund(s) for ${g.name}.`);
+      setCm(null);
       load(yearId, tab, status, q);
-    } catch (e) { setFlash(e.message || 'Could not confirm refunds.'); }
+    } catch (err) { setFlash(err.message || 'Could not confirm the refund.'); }
   }
   async function downloadRefunds() {
     try {
@@ -186,6 +193,41 @@ export default function Payments() {
           </form>
           <p className="mt-2 text-[11px] text-slate-400">Records an additional refund (to anyone) as made. For refunds raised by a cancelled/withdrawn event, use Confirm in the list below — it pre-fills the default amount.</p>
         </Card>
+      )}
+      {cm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" onClick={() => setCm(null)}>
+          <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-navy-800">
+                {cm.mode === 'single' ? 'Confirm refund' : `Confirm all — ${cm.group.name}`}
+              </h3>
+              <button type="button" className="text-slate-400 hover:text-slate-600" onClick={() => setCm(null)}><X size={18} /></button>
+            </div>
+            <form onSubmit={submitConfirm} className="space-y-3">
+              {cm.mode === 'single' ? (
+                <>
+                  <p className="text-sm text-slate-600">{cm.refund.participant_name}{cm.refund.age_group_label ? ` — ${cm.refund.age_group_label}` : ''}</p>
+                  <div><label className="mb-1 block text-xs text-slate-500">Amount (BD)</label>
+                    <input className={sel + ' w-full'} type="number" step="0.001" min="0" value={cm.amount} onChange={(e) => setCm({ ...cm, amount: e.target.value })} autoFocus /></div>
+                </>
+              ) : (
+                <p className="text-sm text-slate-600">{cm.items.length} pending refund(s), total {money(cm.items.reduce((t, r) => t + Number(r.refund_amount ?? r.original_amount ?? 0), 0))}. Each keeps its own amount.</p>
+              )}
+              <div><label className="mb-1 block text-xs text-slate-500">Refund method</label>
+                <select className={sel + ' w-full'} value={cm.method} onChange={(e) => setCm({ ...cm, method: e.target.value })}>
+                  <option value="cash">Cash</option>
+                  <option value="benefitpay">BenefitPay</option>
+                  <option value="bank_transfer">Bank transfer</option>
+                </select></div>
+              <div><label className="mb-1 block text-xs text-slate-500">Date refunded <span className="text-slate-400">(optional — defaults to today)</span></label>
+                <input className={sel + ' w-full'} type="date" value={cm.refunded_at} onChange={(e) => setCm({ ...cm, refunded_at: e.target.value })} /></div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" onClick={() => setCm(null)}>Cancel</Button>
+                <Button type="submit" variant="primary" icon={Check}>{cm.mode === 'single' ? 'Confirm refund' : `Confirm ${cm.items.length}`}</Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
 
