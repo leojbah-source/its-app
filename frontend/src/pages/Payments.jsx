@@ -2,8 +2,8 @@
 // Accountant / Chairman / Admin: verify parent payments (confirm or reject) and
 // process refunds from withdrawn events. Confirming a payment is what finally
 // clears a participant's balance; rejecting frees a bad/duplicate submission.
-import { useEffect, useState, useCallback } from 'react';
-import { RefreshCw, Check, X, Wallet, Undo2, ExternalLink, Download, Plus } from 'lucide-react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import { RefreshCw, Check, X, Wallet, Undo2, ExternalLink, Download, Plus, ChevronRight } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -30,6 +30,9 @@ export default function Payments() {
   const [q, setQ] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [nr, setNr] = useState({ payee_name: '', amount: '', method: 'cash', reason: '', refunded_at: '' });
+  const [refSearch, setRefSearch] = useState('');
+  const [refGroup, setRefGroup] = useState('');
+  const [expanded, setExpanded] = useState({});
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [flash, setFlash] = useState('');
@@ -84,6 +87,20 @@ export default function Payments() {
     catch (e) { setFlash(e.message); }
   }
 
+  async function confirmAllFor(g) {
+    const pend = g.items.filter((r) => r.status === 'pending');
+    if (!pend.length) return;
+    const method = window.prompt(`Confirm ${pend.length} refund(s) for ${g.name} — method: cash / benefitpay / bank_transfer`, 'cash');
+    if (method == null) return;
+    try {
+      for (const r of pend) {
+        // eslint-disable-next-line no-await-in-loop
+        await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(r.refund_amount ?? r.original_amount), method: method.trim() });
+      }
+      setFlash(`Confirmed ${pend.length} refund(s) for ${g.name}.`);
+      load(yearId, tab, status, q);
+    } catch (e) { setFlash(e.message || 'Could not confirm refunds.'); }
+  }
   async function downloadRefunds() {
     try {
       const blob = await paymentsApi.refundsExport(token, yearId);
@@ -102,6 +119,27 @@ export default function Payments() {
       <Icon size={15} /> {label}
     </button>
   );
+
+  const refundGroupOptions = useMemo(() => [...new Set(rows.map((r) => r.age_group_label).filter(Boolean))].sort(), [rows]);
+  const refundGroups = useMemo(() => {
+    const term = refSearch.trim().toLowerCase();
+    const filtered = rows.filter((r) => {
+      if (refGroup && (r.age_group_label || '') !== refGroup) return false;
+      if (!term) return true;
+      return [r.participant_name, r.age_group_label, r.events_withdrawn, r.reason]
+        .some((x) => String(x || '').toLowerCase().includes(term));
+    });
+    const map = new Map();
+    for (const r of filtered) {
+      const key = r.participant_id != null ? `p${r.participant_id}` : `n:${String(r.participant_name || '').toLowerCase()}`;
+      if (!map.has(key)) map.set(key, { key, name: r.participant_name, cpr: r.cpr_number, age_group_label: r.age_group_label, ag_sort: r.ag_sort, items: [], total: 0, pending: 0 });
+      const g = map.get(key);
+      g.items.push(r);
+      g.total += Number(r.refund_amount ?? r.original_amount ?? 0);
+      if (r.status === 'pending') g.pending += 1;
+    }
+    return [...map.values()].sort((a, b) => (a.ag_sort ?? 99) - (b.ag_sort ?? 99) || String(a.name).localeCompare(String(b.name)));
+  }, [rows, refSearch, refGroup]);
 
   return (
     <AdminLayout title="Payments & Refunds" subtitle="Verify parent payments and process refunds. Confirming a payment clears the balance.">
