@@ -207,43 +207,63 @@ export default function Payments() {
             </div>
           </Card>
         ) : (
-          <Card className="p-0 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2 text-left">Participant</th>
-                    <th className="px-2 py-2 text-left">Events withdrawn</th>
-                    <th className="px-2 py-2 text-left">Reason</th>
-                    <th className="px-2 py-2 text-right">Original</th>
-                    <th className="px-2 py-2 text-right">Refund</th>
-                    <th className="px-2 py-2 text-center">Status</th>
-                    <th className="px-2 py-2 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-3 py-2"><div className="font-medium text-slate-800">{r.participant_name}</div><div className="text-[11px] text-slate-400">{r.cpr_number}</div></td>
-                      <td className="px-2 py-2 text-slate-600">{r.events_withdrawn}</td>
-                      <td className="px-2 py-2 text-slate-500">{r.reason}</td>
-                      <td className="px-2 py-2 text-right text-slate-600">{money(r.original_amount)}</td>
-                      <td className="px-2 py-2 text-right font-semibold text-navy-800">{r.refund_amount != null ? money(r.refund_amount) : '—'}</td>
-                      <td className="px-2 py-2 text-center"><Badge tone={tone(r.status)}>{r.status}</Badge></td>
-                      <td className="px-2 py-2 text-right">
-                        {r.status === 'pending' ? (
-                          <div className="flex justify-end gap-1">
-                            <Button variant="primary" icon={Check} onClick={() => confirmRefund(r)}>Confirm</Button>
-                            <Button variant="outline" icon={X} onClick={() => rejectRefund(r)}>Reject</Button>
-                          </div>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <input className={sel} value={refSearch} onChange={(e) => setRefSearch(e.target.value)} placeholder="Search name / reason / event" />
+              <select className={sel} value={refGroup} onChange={(e) => setRefGroup(e.target.value)}>
+                <option value="">All groups</option>
+                {refundGroupOptions.map((gp) => <option key={gp} value={gp}>{gp}</option>)}
+              </select>
+              <span className="text-xs text-slate-400">{refundGroups.length} participant(s)</span>
             </div>
-          </Card>
+            {refundGroups.length === 0 ? (
+              <Card><p className="py-8 text-center text-sm text-slate-400">No refunds match.</p></Card>
+            ) : refundGroups.map((g) => (
+              <Card key={g.key} className="mb-2 p-0 overflow-hidden">
+                <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                  <button onClick={() => setExpanded((x) => ({ ...x, [g.key]: !x[g.key] }))} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                    <ChevronRight size={15} className={`shrink-0 text-slate-400 transition-transform ${expanded[g.key] ? 'rotate-90' : ''}`} />
+                    <span className="truncate font-semibold text-slate-800">{g.name}</span>
+                    {g.age_group_label && <Badge tone="navy">{g.age_group_label}</Badge>}
+                    <span className="text-xs text-slate-400">{g.items.length} event(s)</span>
+                  </button>
+                  <div className="text-right">
+                    <div className="text-base font-bold text-navy-800">{money(g.total)}</div>
+                    <div className="text-[11px] text-slate-400">{g.pending} pending</div>
+                  </div>
+                  {g.pending > 0 && <Button variant="primary" icon={Check} onClick={() => confirmAllFor(g)}>Confirm all</Button>}
+                </div>
+                {expanded[g.key] && (
+                  <div className="overflow-x-auto border-t border-slate-100">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>
+                        <th className="px-3 py-2 text-left">Event withdrawn</th>
+                        <th className="px-2 py-2 text-left">Reason</th>
+                        <th className="px-2 py-2 text-right">Refund</th>
+                        <th className="px-2 py-2 text-center">Status</th>
+                        <th className="px-2 py-2 text-right">Action</th>
+                      </tr></thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {g.items.map((r) => (
+                          <tr key={r.id}>
+                            <td className="px-3 py-2 text-slate-600">{r.events_withdrawn}</td>
+                            <td className="px-2 py-2 text-slate-500">{r.reason}</td>
+                            <td className="px-2 py-2 text-right font-semibold text-navy-800">{r.refund_amount != null ? money(r.refund_amount) : '\u2014'}</td>
+                            <td className="px-2 py-2 text-center"><Badge tone={tone(r.status)}>{r.status}</Badge></td>
+                            <td className="px-2 py-2 text-right">{r.status === 'pending' ? (
+                              <div className="flex justify-end gap-1">
+                                <Button variant="primary" icon={Check} onClick={() => confirmRefund(r)}>Confirm</Button>
+                                <Button variant="outline" icon={X} onClick={() => rejectRefund(r)}>Reject</Button>
+                              </div>) : null}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            ))}
+          </>
         )}
     </AdminLayout>
   );

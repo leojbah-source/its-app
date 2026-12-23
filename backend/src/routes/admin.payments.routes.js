@@ -322,9 +322,11 @@ router.get('/refunds', requireRole(...staffRoles), async (req, res, next) => {
     const { year_id, status } = req.query;
     const { rows } = await pool.query(
       `SELECT rf.*, COALESCE(p.full_name, rf.payee_name) AS participant_name, p.cpr_number,
+              ag.code AS age_group, ag.label AS age_group_label, ag.sort_order AS ag_sort,
               lu.full_name AS logged_by_name
        FROM refunds rf
        LEFT JOIN participants p ON p.id = rf.participant_id
+       LEFT JOIN age_groups ag ON ag.id = p.age_group_id
        LEFT JOIN users lu ON lu.id = rf.logged_by
        WHERE ($1::int IS NULL OR rf.year_id = $1)
          AND ($2::text IS NULL OR rf.status = $2)
