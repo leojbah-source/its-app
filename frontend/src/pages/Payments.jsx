@@ -3,7 +3,7 @@
 // process refunds from withdrawn events. Confirming a payment is what finally
 // clears a participant's balance; rejecting frees a bad/duplicate submission.
 import { useEffect, useState, useCallback } from 'react';
-import { RefreshCw, Check, X, Wallet, Undo2, ExternalLink, Download } from 'lucide-react';
+import { RefreshCw, Check, X, Wallet, Undo2, ExternalLink, Download, Plus } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -28,6 +28,8 @@ export default function Payments() {
   const [tab, setTab] = useState('payments');
   const [status, setStatus] = useState('pending');
   const [q, setQ] = useState('');
+  const [showAdd, setShowAdd] = useState(false);
+  const [nr, setNr] = useState({ payee_name: '', amount: '', method: 'cash', reason: '', refunded_at: '' });
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [flash, setFlash] = useState('');
@@ -65,6 +67,16 @@ export default function Payments() {
     if (method == null) return;
     try { await paymentsApi.refundConfirm(token, r.id, { refund_amount: Number(amtStr), method: method.trim() }); setFlash('Refund confirmed.'); load(yearId, tab, status, q); }
     catch (e) { setFlash(e.message); }
+  }
+  async function addRefund(e) {
+    e.preventDefault();
+    if (!nr.payee_name.trim() || !(Number(nr.amount) > 0) || !nr.reason.trim()) { setFlash('Enter a name, a positive amount and a reason.'); return; }
+    try {
+      await paymentsApi.refundCreate(token, { year_id: yearId, payee_name: nr.payee_name.trim(), amount: Number(nr.amount), method: nr.method, reason: nr.reason.trim(), refunded_at: nr.refunded_at || undefined });
+      setFlash(`Refund of ${money(nr.amount)} recorded for ${nr.payee_name.trim()}.`);
+      setNr({ payee_name: '', amount: '', method: 'cash', reason: '', refunded_at: '' });
+      setShowAdd(false); setStatus(''); load(yearId, 'refunds', '', q);
+    } catch (err) { setFlash(err.message || 'Could not record the refund.'); }
   }
   async function rejectRefund(r) {
     if (!window.confirm(`Reject the refund request for ${r.participant_name}?`)) return;
@@ -109,11 +121,34 @@ export default function Payments() {
           </form>
         )}
         {tab === 'refunds' && (
-          <Button variant="outline" icon={Download} onClick={downloadRefunds}>Download report</Button>
+          <>
+            <Button variant="primary" icon={Plus} onClick={() => setShowAdd((v) => !v)}>Add refund</Button>
+            <Button variant="outline" icon={Download} onClick={downloadRefunds}>Download report</Button>
+          </>
         )}
         <Button variant="outline" icon={RefreshCw} onClick={() => load(yearId, tab, status, q)}>Refresh</Button>
       </div>
 
+      {tab === 'refunds' && showAdd && (
+        <Card className="mb-3">
+          <form onSubmit={addRefund} className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[180px] flex-1"><label className="mb-1 block text-xs text-slate-500">Name (who is being refunded)</label>
+              <input className={sel} value={nr.payee_name} onChange={(e) => setNr({ ...nr, payee_name: e.target.value })} placeholder="Participant / person name" /></div>
+            <div><label className="mb-1 block text-xs text-slate-500">Amount (BD)</label>
+              <input className={sel} type="number" step="0.001" min="0" value={nr.amount} onChange={(e) => setNr({ ...nr, amount: e.target.value })} /></div>
+            <div><label className="mb-1 block text-xs text-slate-500">Method</label>
+              <select className={sel} value={nr.method} onChange={(e) => setNr({ ...nr, method: e.target.value })}>
+                <option value="cash">Cash</option><option value="benefitpay">BenefitPay</option><option value="bank_transfer">Bank transfer</option>
+              </select></div>
+            <div><label className="mb-1 block text-xs text-slate-500">Date</label>
+              <input className={sel} type="date" value={nr.refunded_at} onChange={(e) => setNr({ ...nr, refunded_at: e.target.value })} /></div>
+            <div className="min-w-[220px] flex-1"><label className="mb-1 block text-xs text-slate-500">Reason / note</label>
+              <input className={sel} value={nr.reason} onChange={(e) => setNr({ ...nr, reason: e.target.value })} placeholder="Why this refund" /></div>
+            <Button type="submit" variant="primary" icon={Plus}>Record</Button>
+          </form>
+          <p className="mt-2 text-[11px] text-slate-400">Records an additional refund (to anyone) as made. For refunds raised by a cancelled/withdrawn event, use Confirm in the list below — it pre-fills the default amount.</p>
+        </Card>
+      )}
       {flash && <div className="mb-3 rounded-md border border-navy-200 bg-navy-50 px-3 py-2 text-sm text-navy-700">{flash}</div>}
 
       {loading ? <PageLoader label="Loading…" />

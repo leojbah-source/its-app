@@ -321,10 +321,10 @@ router.get('/refunds', requireRole(...staffRoles), async (req, res, next) => {
   try {
     const { year_id, status } = req.query;
     const { rows } = await pool.query(
-      `SELECT rf.*, p.full_name AS participant_name, p.cpr_number,
+      `SELECT rf.*, COALESCE(p.full_name, rf.payee_name) AS participant_name, p.cpr_number,
               lu.full_name AS logged_by_name
        FROM refunds rf
-       JOIN participants p ON p.id = rf.participant_id
+       LEFT JOIN participants p ON p.id = rf.participant_id
        LEFT JOIN users lu ON lu.id = rf.logged_by
        WHERE ($1::int IS NULL OR rf.year_id = $1)
          AND ($2::text IS NULL OR rf.status = $2)
@@ -379,7 +379,7 @@ router.get('/refunds/export', requireRole(...staffRoles), async (req, res, next)
   try {
     const { year_id } = req.query;
     const { rows } = await pool.query(
-      `SELECT p.full_name AS participant, p.cpr_number,
+      `SELECT COALESCE(p.full_name, rf.payee_name) AS participant, p.cpr_number,
               ag.code AS age_group, s.name AS school, p.guardian_name,
               u.full_name AS parent_name, u.phone AS parent_phone,
               u.whatsapp_number AS parent_whatsapp, u.email AS parent_email,
@@ -388,7 +388,7 @@ router.get('/refunds/export', requireRole(...staffRoles), async (req, res, next)
               to_char(rf.created_at, 'YYYY-MM-DD') AS requested_on,
               to_char(rf.refunded_at, 'YYYY-MM-DD') AS refunded_on
        FROM refunds rf
-       JOIN participants p ON p.id = rf.participant_id
+       LEFT JOIN participants p ON p.id = rf.participant_id
        LEFT JOIN users u ON u.id = p.created_by
        LEFT JOIN age_groups ag ON ag.id = p.age_group_id
        LEFT JOIN schools s ON s.id = p.school_id
@@ -403,6 +403,36 @@ router.get('/refunds/export', requireRole(...staffRoles), async (req, res, next)
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="refunds-report.csv"');
     res.send(csv);
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/admin/refunds — manual / ad-hoc refund (recorded as made). ──────
+// For refunds not raised by a withdrawal: to any participant (by id) or anyone
+// else (free-text payee name), with a reason and amount.
+router.post('/refunds', requireRole(...editRoles), async (req, res, next) => {
+  try {
+    const { year_id, participant_id, payee_name, amount, reason, method, refunded_at } = req.body;
+    const amt = Number(amount);
+    if (!year_id) return res.status(400).json({ error: 'year_id is required' });
+    if (!(amt > 0)) return res.status(400).json({ error: 'A positive amount is required' });
+    if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
+    if (!method) return res.status(400).json({ error: 'A refund method is required' });
+    if (!participant_id && !String(payee_name || '').trim())
+      return res.status(400).json({ error: 'Choose a participant or enter a payee name' });
+    const { rows } = await pool.query(
+      `INSERT INTO refunds
+         (year_id, participant_id, registration_id, events_withdrawn, reason,
+          original_amount, refund_amount, method, status, refunded_at,
+          requested_by, logged_by, is_manual, payee_name)
+       VALUES ($1,$2,NULL,'(manual refund)',$3,$4,$4,$5,'confirmed',
+               COALESCE($6::date, CURRENT_DATE),$7,$7,TRUE,$8)
+       RETURNING *`,
+      [year_id, participant_id || null, String(reason).trim(), amt, method,
+       refunded_at || null, req.user.id, String(payee_name || '').trim() || null]);
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: 'CREATE_MANUAL_REFUND', entity: 'refunds', entityId: rows[0].id,
+      details: { amount: amt, method, participant_id: participant_id || null, payee_name: payee_name || null } });
+    res.status(201).json(rows[0]);
   } catch (err) { next(err); }
 });
 

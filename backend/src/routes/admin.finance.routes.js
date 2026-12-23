@@ -371,10 +371,10 @@ router.get('/statement-xlsx', requireRole(...staffRoles), async (req, res, next)
       pool.query(`SELECT date, COALESCE(source,'') AS source, COALESCE(item,'') AS item,
                          COALESCE(notes,'') AS notes, kind, amount
                     FROM finance_income WHERE year_id = $1 ORDER BY date`, [yearId]),
-      pool.query(`SELECT rf.refunded_at AS date, COALESCE(p.full_name,'') AS participant,
+      pool.query(`SELECT rf.refunded_at AS date, COALESCE(p.full_name, rf.payee_name, '') AS participant,
                          COALESCE(rf.events_withdrawn,'') AS events, COALESCE(rf.method,'') AS method,
                          rf.refund_amount AS amount
-                    FROM refunds rf JOIN participants p ON p.id = rf.participant_id
+                    FROM refunds rf LEFT JOIN participants p ON p.id = rf.participant_id
                    WHERE rf.year_id = $1 AND rf.status = 'confirmed' ORDER BY rf.refunded_at`, [yearId]),
       pool.query(`SELECT e.date, COALESCE(h.name,'Uncategorised') AS head, COALESCE(e.vendor,'') AS vendor,
                          COALESCE(e.notes,'') AS notes, e.amount
