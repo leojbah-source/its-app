@@ -873,8 +873,10 @@ router.get('/registrations/members-export', requireRole(...staffRoles), async (r
               pu.full_name AS parent, pu.phone AS parent_phone,
               btrim(pu.kca_member_no) AS member_no,
               pu.membership_status AS membership,
-              COALESCE(ev.event_count, 0) AS event_count,
-              COALESCE(ev.events_list, '') AS events_list,
+              COALESCE(ind.cnt, 0) AS individual_count,
+              COALESCE(ind.list, '') AS individual_events,
+              COALESCE(tm.cnt, 0) AS team_count,
+              COALESCE(tm.list, '') AS team_events,
               COALESCE((SELECT SUM(r.fee_amount) FROM registrations r
                         WHERE r.participant_id = p.id
                           AND r.status NOT IN ('withdrawn','swapped')), 0) AS total_fee,
@@ -886,19 +888,23 @@ router.get('/registrations/members-export', requireRole(...staffRoles), async (r
        LEFT JOIN age_groups ag ON ag.id = p.age_group_id
        LEFT JOIN schools s ON s.id = p.school_id
        LEFT JOIN LATERAL (
-         SELECT string_agg(ec, '; ') AS events_list, COUNT(*) AS event_count
+         SELECT string_agg(ec, '; ') AS list, COUNT(*) AS cnt
          FROM (
            SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
            FROM registrations r JOIN events e ON e.id = r.event_id
            WHERE r.participant_id = p.id AND r.status NOT IN ('withdrawn','swapped')
-           UNION
+         ) xi
+       ) ind ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT string_agg(ec, '; ') AS list, COUNT(*) AS cnt
+         FROM (
            SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
-           FROM team_members tm
-           JOIN registrations r2 ON r2.team_id = tm.team_id
+           FROM team_members tmm
+           JOIN registrations r2 ON r2.team_id = tmm.team_id
            JOIN events e ON e.id = r2.event_id
-           WHERE tm.participant_id = p.id AND r2.status NOT IN ('withdrawn','swapped')
-         ) x
-       ) ev ON TRUE
+           WHERE tmm.participant_id = p.id AND r2.status NOT IN ('withdrawn','swapped')
+         ) xt
+       ) tm ON TRUE
        WHERE ($1::int IS NULL OR p.year_id = $1)
          AND pu.kca_member_no IS NOT NULL
          AND btrim(pu.kca_member_no) <> ''
@@ -923,24 +929,28 @@ router.get('/registrations/members-export', requireRole(...staffRoles), async (r
       { header: 'Parent Phone', key: 'parent_phone', width: 15 },
       { header: 'KCA Member ID', key: 'member_no', width: 16 },
       { header: 'Membership', key: 'membership', width: 12 },
-      { header: 'No. of Events', key: 'event_count', width: 13 },
-      { header: 'Events', key: 'events_list', width: 50 },
+      { header: 'No. of Individual Events', key: 'individual_count', width: 20 },
+      { header: 'Individual Events', key: 'individual_events', width: 50 },
+      { header: 'No. of Team Events', key: 'team_count', width: 18 },
+      { header: 'Team Events', key: 'team_events', width: 40 },
       { header: 'Total Fee (BD)', key: 'total_fee', width: 14 },
       { header: 'Paid Confirmed (BD)', key: 'paid_confirmed', width: 18 },
     ];
-    let tEvents = 0, tFee = 0, tPaid = 0;
+    let tInd = 0, tTeam = 0, tFee = 0, tPaid = 0;
     rows.forEach((r) => {
-      tEvents += Number(r.event_count || 0);
+      tInd += Number(r.individual_count || 0);
+      tTeam += Number(r.team_count || 0);
       tFee += Number(r.total_fee || 0);
       tPaid += Number(r.paid_confirmed || 0);
       ws.addRow({ ...r, total_fee: bd(r.total_fee), paid_confirmed: bd(r.paid_confirmed) });
     });
     const totalRow = ws.addRow({ participant: `TOTAL \u2014 ${rows.length} member child(ren)`,
-      event_count: tEvents, total_fee: bd(tFee), paid_confirmed: bd(tPaid) });
+      individual_count: tInd, team_count: tTeam, total_fee: bd(tFee), paid_confirmed: bd(tPaid) });
     totalRow.font = { bold: true };
     ws.getColumn('total_fee').numFmt = '0.000';
     ws.getColumn('paid_confirmed').numFmt = '0.000';
-    ws.getColumn('events_list').alignment = { wrapText: true, vertical: 'top' };
+    ws.getColumn('individual_events').alignment = { wrapText: true, vertical: 'top' };
+    ws.getColumn('team_events').alignment = { wrapText: true, vertical: 'top' };
     const h = ws.getRow(1); h.font = { bold: true }; h.alignment = { vertical: 'middle' };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
 
