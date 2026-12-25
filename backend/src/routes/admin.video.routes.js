@@ -268,8 +268,9 @@ router.get('/requests', requireRole(...viewRoles), async (req, res, next) => {
 
     if (req.query.format === 'csv') {
       // No amount here — this CSV is for the videographer. Amounts are in the Finance Excel.
-      const cols = ['event_date', 'event_code', 'event_name', 'age_group', 'chest_number', 'name', 'contact', 'mobile', 'whatsapp', 'email', 'payment_method', 'payment_received', 'recorded', 'collected_by_name', 'recorded_by_name'];
-      const header = cols.join(',');
+      const cols = ['event_date', 'event_code', 'event_name', 'age_group', 'chest_number', 'name', 'contact', 'mobile', 'whatsapp', 'email', 'payment_method', 'payment_received', 'recorded', 'collected_by_name', 'recorded_by_name', 'video_url'];
+      const labels = { video_url: 'saved_link' };
+      const header = cols.map((c) => labels[c] || c).join(',');
       const body = rows.map((r) => cols.map((c) => `"${String(r[c] ?? '').replace(/"/g, '""')}"`).join(','));
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="video-requests${eventId ? '-event-' + eventId : ''}.csv"`);
