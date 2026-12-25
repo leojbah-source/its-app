@@ -853,6 +853,106 @@ router.get('/registrations/partial', requireRole(...staffRoles), async (req, res
 });
 
 // ── GET /api/admin/registrations/:id ─────────────────────────────────────────
+// ── GET /api/admin/registrations/members-export — KCA member children ─────────
+// Participants whose parent account carries a VALID KCA member ID (junk values
+// such as nil/none/no/na/-/blank are excluded; a valid ID must contain a digit).
+// Shows the member ID, how much they paid (confirmed) and how many events they
+// participated in (individual + team, excluding withdrawn/swapped).
+router.get('/registrations/members-export', requireRole(...staffRoles), async (req, res, next) => {
+  try {
+    const ExcelJS = require('exceljs');
+    const { rows: yc } = await pool.query(
+      `SELECT id FROM year_config WHERE ($1::int IS NULL AND is_active = TRUE) OR id = $1 LIMIT 1`,
+      [req.query.year_id || null]);
+    const yearId = yc[0]?.id || null;
+
+    const { rows } = await pool.query(
+      `SELECT p.full_name AS participant, p.cpr_number, p.gender,
+              to_char(p.dob, 'YYYY-MM-DD') AS dob,
+              ag.code AS age_group, s.name AS school,
+              pu.full_name AS parent, pu.phone AS parent_phone,
+              btrim(pu.kca_member_no) AS member_no,
+              pu.membership_status AS membership,
+              COALESCE(ev.event_count, 0) AS event_count,
+              COALESCE(ev.events_list, '') AS events_list,
+              COALESCE((SELECT SUM(r.fee_amount) FROM registrations r
+                        WHERE r.participant_id = p.id
+                          AND r.status NOT IN ('withdrawn','swapped')), 0) AS total_fee,
+              COALESCE((SELECT SUM(pay.amount) FROM payments pay
+                        WHERE pay.participant_id = p.id
+                          AND pay.status = 'confirmed'), 0) AS paid_confirmed
+       FROM participants p
+       JOIN users pu ON pu.id = p.created_by
+       LEFT JOIN age_groups ag ON ag.id = p.age_group_id
+       LEFT JOIN schools s ON s.id = p.school_id
+       LEFT JOIN LATERAL (
+         SELECT string_agg(ec, '; ') AS events_list, COUNT(*) AS event_count
+         FROM (
+           SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
+           FROM registrations r JOIN events e ON e.id = r.event_id
+           WHERE r.participant_id = p.id AND r.status NOT IN ('withdrawn','swapped')
+           UNION
+           SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
+           FROM team_members tm
+           JOIN registrations r2 ON r2.team_id = tm.team_id
+           JOIN events e ON e.id = r2.event_id
+           WHERE tm.participant_id = p.id AND r2.status NOT IN ('withdrawn','swapped')
+         ) x
+       ) ev ON TRUE
+       WHERE ($1::int IS NULL OR p.year_id = $1)
+         AND pu.kca_member_no IS NOT NULL
+         AND btrim(pu.kca_member_no) <> ''
+         AND pu.kca_member_no ~ '[0-9]'
+         AND lower(btrim(pu.kca_member_no)) NOT IN
+             ('nil','none','no','na','n/a','n.a','n.a.','null','nill','0','-','--','not a member','not member')
+       ORDER BY p.full_name`, [yearId]);
+
+    const bd = (v) => Number(v || 0);
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'KCA ITS';
+    wb.created = new Date();
+    const ws = wb.addWorksheet('KCA member children');
+    ws.columns = [
+      { header: 'Participant', key: 'participant', width: 26 },
+      { header: 'CPR', key: 'cpr_number', width: 14 },
+      { header: 'Gender', key: 'gender', width: 8 },
+      { header: 'DOB', key: 'dob', width: 12 },
+      { header: 'Age Group', key: 'age_group', width: 11 },
+      { header: 'School', key: 'school', width: 26 },
+      { header: 'Parent', key: 'parent', width: 22 },
+      { header: 'Parent Phone', key: 'parent_phone', width: 15 },
+      { header: 'KCA Member ID', key: 'member_no', width: 16 },
+      { header: 'Membership', key: 'membership', width: 12 },
+      { header: 'No. of Events', key: 'event_count', width: 13 },
+      { header: 'Events', key: 'events_list', width: 50 },
+      { header: 'Total Fee (BD)', key: 'total_fee', width: 14 },
+      { header: 'Paid Confirmed (BD)', key: 'paid_confirmed', width: 18 },
+    ];
+    let tEvents = 0, tFee = 0, tPaid = 0;
+    rows.forEach((r) => {
+      tEvents += Number(r.event_count || 0);
+      tFee += Number(r.total_fee || 0);
+      tPaid += Number(r.paid_confirmed || 0);
+      ws.addRow({ ...r, total_fee: bd(r.total_fee), paid_confirmed: bd(r.paid_confirmed) });
+    });
+    const totalRow = ws.addRow({ participant: `TOTAL \u2014 ${rows.length} member child(ren)`,
+      event_count: tEvents, total_fee: bd(tFee), paid_confirmed: bd(tPaid) });
+    totalRow.font = { bold: true };
+    ws.getColumn('total_fee').numFmt = '0.000';
+    ws.getColumn('paid_confirmed').numFmt = '0.000';
+    ws.getColumn('events_list').alignment = { wrapText: true, vertical: 'top' };
+    const h = ws.getRow(1); h.font = { bold: true }; h.alignment = { vertical: 'middle' };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: 'EXPORT_MEMBER_CHILDREN', entity: 'participants' });
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="kca-member-children.xlsx"');
+    res.send(Buffer.from(buf));
+  } catch (err) { next(err); }
+});
+
 router.get('/registrations/:id', requireRole(...staffRoles), async (req, res, next) => {
   try {
     const { rows } = await pool.query(
@@ -2736,106 +2836,6 @@ router.get('/registrations/schedule-email/log/export', requireRole(...SCHEDULE_E
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="schedule-email-log.csv"');
     res.send(csv);
-  } catch (err) { next(err); }
-});
-
-// ── GET /api/admin/registrations/members-export — KCA member children ─────────
-// Participants whose parent account carries a VALID KCA member ID (junk values
-// such as nil/none/no/na/-/blank are excluded; a valid ID must contain a digit).
-// Shows the member ID, how much they paid (confirmed) and how many events they
-// participated in (individual + team, excluding withdrawn/swapped).
-router.get('/registrations/members-export', requireRole(...staffRoles), async (req, res, next) => {
-  try {
-    const ExcelJS = require('exceljs');
-    const { rows: yc } = await pool.query(
-      `SELECT id FROM year_config WHERE ($1::int IS NULL AND is_active = TRUE) OR id = $1 LIMIT 1`,
-      [req.query.year_id || null]);
-    const yearId = yc[0]?.id || null;
-
-    const { rows } = await pool.query(
-      `SELECT p.full_name AS participant, p.cpr_number, p.gender,
-              to_char(p.dob, 'YYYY-MM-DD') AS dob,
-              ag.code AS age_group, s.name AS school,
-              pu.full_name AS parent, pu.phone AS parent_phone,
-              btrim(pu.kca_member_no) AS member_no,
-              pu.membership_status AS membership,
-              COALESCE(ev.event_count, 0) AS event_count,
-              COALESCE(ev.events_list, '') AS events_list,
-              COALESCE((SELECT SUM(r.fee_amount) FROM registrations r
-                        WHERE r.participant_id = p.id
-                          AND r.status NOT IN ('withdrawn','swapped')), 0) AS total_fee,
-              COALESCE((SELECT SUM(pay.amount) FROM payments pay
-                        WHERE pay.participant_id = p.id
-                          AND pay.status = 'confirmed'), 0) AS paid_confirmed
-       FROM participants p
-       JOIN users pu ON pu.id = p.created_by
-       LEFT JOIN age_groups ag ON ag.id = p.age_group_id
-       LEFT JOIN schools s ON s.id = p.school_id
-       LEFT JOIN LATERAL (
-         SELECT string_agg(ec, '; ') AS events_list, COUNT(*) AS event_count
-         FROM (
-           SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
-           FROM registrations r JOIN events e ON e.id = r.event_id
-           WHERE r.participant_id = p.id AND r.status NOT IN ('withdrawn','swapped')
-           UNION
-           SELECT DISTINCT e.event_code || ' \u2014 ' || e.event_name AS ec
-           FROM team_members tm
-           JOIN registrations r2 ON r2.team_id = tm.team_id
-           JOIN events e ON e.id = r2.event_id
-           WHERE tm.participant_id = p.id AND r2.status NOT IN ('withdrawn','swapped')
-         ) x
-       ) ev ON TRUE
-       WHERE ($1::int IS NULL OR p.year_id = $1)
-         AND pu.kca_member_no IS NOT NULL
-         AND btrim(pu.kca_member_no) <> ''
-         AND pu.kca_member_no ~ '[0-9]'
-         AND lower(btrim(pu.kca_member_no)) NOT IN
-             ('nil','none','no','na','n/a','n.a','n.a.','null','nill','0','-','--','not a member','not member')
-       ORDER BY p.full_name`, [yearId]);
-
-    const bd = (v) => Number(v || 0);
-    const wb = new ExcelJS.Workbook();
-    wb.creator = 'KCA ITS';
-    wb.created = new Date();
-    const ws = wb.addWorksheet('KCA member children');
-    ws.columns = [
-      { header: 'Participant', key: 'participant', width: 26 },
-      { header: 'CPR', key: 'cpr_number', width: 14 },
-      { header: 'Gender', key: 'gender', width: 8 },
-      { header: 'DOB', key: 'dob', width: 12 },
-      { header: 'Age Group', key: 'age_group', width: 11 },
-      { header: 'School', key: 'school', width: 26 },
-      { header: 'Parent', key: 'parent', width: 22 },
-      { header: 'Parent Phone', key: 'parent_phone', width: 15 },
-      { header: 'KCA Member ID', key: 'member_no', width: 16 },
-      { header: 'Membership', key: 'membership', width: 12 },
-      { header: 'No. of Events', key: 'event_count', width: 13 },
-      { header: 'Events', key: 'events_list', width: 50 },
-      { header: 'Total Fee (BD)', key: 'total_fee', width: 14 },
-      { header: 'Paid Confirmed (BD)', key: 'paid_confirmed', width: 18 },
-    ];
-    let tEvents = 0, tFee = 0, tPaid = 0;
-    rows.forEach((r) => {
-      tEvents += Number(r.event_count || 0);
-      tFee += Number(r.total_fee || 0);
-      tPaid += Number(r.paid_confirmed || 0);
-      ws.addRow({ ...r, total_fee: bd(r.total_fee), paid_confirmed: bd(r.paid_confirmed) });
-    });
-    const totalRow = ws.addRow({ participant: `TOTAL \u2014 ${rows.length} member child(ren)`,
-      event_count: tEvents, total_fee: bd(tFee), paid_confirmed: bd(tPaid) });
-    totalRow.font = { bold: true };
-    ws.getColumn('total_fee').numFmt = '0.000';
-    ws.getColumn('paid_confirmed').numFmt = '0.000';
-    ws.getColumn('events_list').alignment = { wrapText: true, vertical: 'top' };
-    const h = ws.getRow(1); h.font = { bold: true }; h.alignment = { vertical: 'middle' };
-    ws.views = [{ state: 'frozen', ySplit: 1 }];
-
-    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
-      action: 'EXPORT_MEMBER_CHILDREN', entity: 'participants' });
-    const buf = await wb.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename="kca-member-children.xlsx"');
-    res.send(Buffer.from(buf));
   } catch (err) { next(err); }
 });
 
