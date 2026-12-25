@@ -5,6 +5,7 @@ import { ParentAuthProvider, useParentAuth } from './context/ParentAuthContext';
 import { JudgeAuthProvider, useJudgeAuth } from './context/JudgeAuthContext';
 import { PwaAuthProvider, usePwaAuth } from './context/PwaAuthContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
+import PortalClosedOverlay from './components/PortalClosedOverlay';
 
 // Admin pages
 import Login from './pages/Login';
@@ -103,6 +104,7 @@ export default function App() {
           <JudgeAuthProvider>
           <PwaAuthProvider>
           <BrowserRouter>
+            <PortalClosedOverlay />
             <Routes>
               {/* ── Admin routes ─────────────────────────────────────────── */}
               <Route path="/admin/login" element={<Login />} />

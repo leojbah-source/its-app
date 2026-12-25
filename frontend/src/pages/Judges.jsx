@@ -4,7 +4,7 @@
 // on the Schedule page (event level), where 3 judges are picked per event from
 // those whose expertise matches the event's category.
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Plus, Gavel, Ban, ShieldCheck, Trash2, Save, ClipboardCheck, MailPlus, Gauge, MessageCircle } from 'lucide-react';
+import { RefreshCw, Plus, Gavel, Ban, ShieldCheck, Trash2, Save, ClipboardCheck, MailPlus, Gauge, MessageCircle, Download } from 'lucide-react';
 import AdminLayout from '../components/layout/AdminLayout';
 import { Card, Badge } from '../components/ui/Card';
 import Button from '../components/ui/Button';
@@ -172,6 +172,20 @@ export default function Judges() {
   const [del, setDel] = useState(null);
   const [query, setQuery] = useState('');
   const [catFilter, setCatFilter] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  async function downloadJudges() {
+    setExporting(true);
+    try {
+      const blob = await judgesApi.exportXlsx(token);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'judges.xlsx';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } catch (e) { setFlash(e.message || 'Could not export judges.'); }
+    finally { setExporting(false); }
+  }
 
   const catName = (code) => categories.find((c) => c.code === code)?.name || code;
 
@@ -266,6 +280,7 @@ export default function Judges() {
           <Button variant="outline" icon={Gauge} onClick={() => navigate('/admin/judging/judge-performance')}>
             Performance
           </Button>
+          {canManage && <Button variant="outline" icon={Download} onClick={downloadJudges} disabled={exporting}>{exporting ? 'Exporting…' : 'Export Excel'}</Button>}
           {canManage && <Button variant="outline" icon={MessageCircle} onClick={() => setWaOpen(true)}>WhatsApp judges</Button>}
         </div>
       )}

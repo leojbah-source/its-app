@@ -62,6 +62,10 @@ async function request(path, { method = 'GET', token, body, isFormData = false }
       (data && typeof data === 'object' && (data.message || data.error)) ||
       (typeof data === 'string' && data) ||
       `Request failed (${res.status})`;
+    // External portals locked for the year -> let the whole app show the notice.
+    if (res.status === 403 && data && typeof data === 'object' && data.closed) {
+      try { window.dispatchEvent(new CustomEvent('its:portal-closed', { detail: message })); } catch (_) { /* noop */ }
+    }
     throw new ApiError(message, res.status, data);
   }
 
@@ -751,6 +755,11 @@ export const schoolsApi = {
 
 export const judgesApi = {
   list: (token) => request('/api/admin/judges', { token }),
+  exportXlsx: async (token) => {
+    const res = await fetch(`${API_BASE}/api/admin/judges/export-xlsx`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(d?.error || 'Download failed', res.status, d); }
+    return res.blob();
+  },
   performance: (token) => request('/api/admin/judges/performance', { token }),
   rate: (token, judgeId, body) => request(`/api/admin/judges/performance/${judgeId}`, { method: 'POST', token, body }),
   uploadPhoto: (token, file) => {

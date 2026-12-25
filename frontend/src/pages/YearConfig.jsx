@@ -91,7 +91,7 @@ export default function YearConfig() {
   // (or any loaded timestamp) is normalised here, at save time.
   const persistConfig = async () => {
     const payload = { ...config };
-    for (const f of ['reg_deadline', 'team_reg_deadline', 'team_member_deadline', 'teacher_name_deadline']) {
+    for (const f of ['reg_deadline', 'team_reg_deadline', 'team_member_deadline', 'teacher_name_deadline', 'portal_close_at']) {
       const v = payload[f];
       payload[f] = v ? `${String(v).slice(0, 10)}T23:59:59+03:00` : null;
     }
@@ -235,6 +235,26 @@ export default function YearConfig() {
                 onChange={(e) => setConfig({ ...config, teacher_name_deadline: e.target.value })}
                 className="w-44"
               />
+              <Input
+                label="Close portals after (ITS closed)"
+                type="date"
+                value={(config.portal_close_at || '').slice(0, 10)}
+                onChange={(e) => setConfig({ ...config, portal_close_at: e.target.value })}
+                className="w-44"
+              />
+            </div>
+            <div className="mt-1">
+              <label className="mb-1 block text-xs font-medium text-slate-500">
+                Closed message (shown on parent, participant, judge &amp; public pages after the date above)
+              </label>
+              <textarea
+                rows={2}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-navy-300"
+                placeholder="The Indian Talent Scan is now closed for this year. Please contact the KCA officials for any further assistance."
+                value={config.portal_closed_message || ''}
+                onChange={(e) => setConfig({ ...config, portal_closed_message: e.target.value })}
+              />
+              <p className="mt-1 text-[11px] text-slate-400">Leave the date blank to keep all portals open. The admin dashboard is never affected. Closing locks new logins and anyone already signed in.</p>
             </div>
             <div className="flex items-center gap-2">
               <Badge tone={config.status === 'published' ? 'success' : 'neutral'}>

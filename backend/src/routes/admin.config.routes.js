@@ -3,6 +3,7 @@ const express = require('express');
 const pool = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { logAudit } = require('../utils/audit');
+const { clearCache: clearPortalCache } = require('../middleware/portalGate');
 
 const router = express.Router();
 router.use(authenticate);
@@ -83,6 +84,8 @@ router.put('/config/active', requireRole('SuperAdmin', 'Admin'), async (req, res
     const teacher_name_deadline   = n(req.body.teacher_name_deadline);
     const team_member_deadline    = n(req.body.team_member_deadline);
     const judge_login_pin         = n(req.body.judge_login_pin);
+    const portal_close_at         = (req.body.portal_close_at === '' ? null : (req.body.portal_close_at ?? undefined));
+    const portal_closed_message   = (req.body.portal_closed_message === undefined ? undefined : (req.body.portal_closed_message || null));
     const result_template_url     = n(req.body.assets?.result_template?.url ?? req.body.result_template_url);
     const photo_crop_width        = n(req.body.photo_crop_width);
     const photo_crop_height       = n(req.body.photo_crop_height);
@@ -139,8 +142,10 @@ router.put('/config/active', requireRole('SuperAdmin', 'Admin'), async (req, res
          wa_group_link            = COALESCE($42, wa_group_link),
          team_member_deadline     = COALESCE($43, team_member_deadline),
          judge_login_pin          = COALESCE($44, judge_login_pin),
+         portal_close_at          = CASE WHEN $45::text = '__KEEP__' THEN portal_close_at ELSE $46::timestamptz END,
+         portal_closed_message    = CASE WHEN $47::text = '__KEEP__' THEN portal_closed_message ELSE $48 END,
          updated_at               = NOW()
-       WHERE id = $45 RETURNING *`,
+       WHERE id = $49 RETURNING *`,
       [event_year_label, event_start_date, event_end_date,
        kca_logo_url, its_logo_url, sponsor_logo_url, sponsor_name, kca_iban, benefit_pay_number,
        max_individual_events, category_cap, kca_special_min_points,
@@ -156,6 +161,8 @@ router.put('/config/active', requireRole('SuperAdmin', 'Admin'), async (req, res
        wa_group_link,
        team_member_deadline,
        judge_login_pin,
+       (portal_close_at === undefined ? '__KEEP__' : 'set'), (portal_close_at === undefined ? null : portal_close_at),
+       (portal_closed_message === undefined ? '__KEEP__' : 'set'), (portal_closed_message === undefined ? null : portal_closed_message),
        config.id]
     );
     // Upsert age groups by (year_id, code). A blanket DELETE would violate
@@ -186,6 +193,7 @@ router.put('/config/active', requireRole('SuperAdmin', 'Admin'), async (req, res
         [config.id, keepCodes]
       );
     }
+    clearPortalCache();
     await logAudit({ actorId: req.user.id, actorRole: req.user.role, action: 'UPDATE_CONFIG', entity: 'year_config', entityId: config.id, details: req.body });
     res.json(rows[0]);
   } catch (err) { next(err); }

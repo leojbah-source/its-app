@@ -9,6 +9,7 @@ const { normalizePhone, phoneKey } = require('../utils/phone');
 const { sendWhatsApp } = require('../utils/notify');
 const { logAudit } = require('../utils/audit');
 const { authenticate, requireType } = require('../middleware/auth');
+const { portalGate, portalStatus } = require('../middleware/portalGate');
 
 const router = express.Router();
 
@@ -38,6 +39,13 @@ router.post('/login', async (req, res, next) => {
 
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
+
+    // Parent accounts (role 'Viewer') are the external parent portal — lock them
+    // out once ITS is closed for the year. Admin/staff roles are never gated.
+    if (user.role === 'Viewer') {
+      const st = await portalStatus();
+      if (st.closed) return res.status(403).json({ error: st.message, closed: true, closed_at: st.closed_at });
+    }
 
     const token = signToken({ id: user.id, role: user.role, type: 'staff', email: user.email });
     await logAudit({ actorId: user.id, actorRole: user.role, action: 'LOGIN', entity: 'users', entityId: user.id });
@@ -71,7 +79,7 @@ router.post('/change-password', authenticate, requireType('staff'), async (req, 
 });
 
 // POST /api/auth/send-otp  (phone -> OTP; Convener/Admin initiates manually for judges - rule #12)
-router.post('/send-otp', async (req, res, next) => {
+router.post('/send-otp', portalGate(), async (req, res, next) => {
   try {
     const { phone } = req.body;
     if (!phone) return res.status(400).json({ error: 'phone is required' });
@@ -94,7 +102,7 @@ router.post('/send-otp', async (req, res, next) => {
 });
 
 // POST /api/auth/verify-otp  (phone + OTP -> JWT for the judge)
-router.post('/verify-otp', async (req, res, next) => {
+router.post('/verify-otp', portalGate(), async (req, res, next) => {
   try {
     const { phone, otp } = req.body;
     if (!phone) return res.status(400).json({ error: 'phone is required' });
@@ -145,7 +153,7 @@ router.post('/verify-otp', async (req, res, next) => {
 });
 
 // POST /api/auth/pwa-login  ({name_prefix, cpr_suffix} -> JWT) - rule #21
-router.post('/pwa-login', async (req, res, next) => {
+router.post('/pwa-login', portalGate(), async (req, res, next) => {
   try {
     const { name_prefix, cpr_suffix } = req.body;
     if (!name_prefix || !cpr_suffix) {

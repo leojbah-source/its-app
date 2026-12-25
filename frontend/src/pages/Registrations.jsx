@@ -293,6 +293,29 @@ export default function Registrations() {
             <Download size={14} />
             Export Excel
           </button>
+          <button
+            onClick={async () => {
+              try {
+                const res = await fetch(`${API_BASE}/api/admin/registrations/members-export`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                if (!res.ok) throw new Error('Export failed');
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'kca-member-children.xlsx';
+                a.click();
+                URL.revokeObjectURL(url);
+              } catch (err) {
+                alert(err.message || 'Export failed.');
+              }
+            }}
+            className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 transition"
+          >
+            <Download size={14} />
+            KCA members
+          </button>
           {canEmailSchedule && (
             <button
               onClick={openEmailSchedule}

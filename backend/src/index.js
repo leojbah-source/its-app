@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 
 const authRoutes = require('./routes/auth.routes');
+const { portalGate } = require('./middleware/portalGate');
 const adminConfigRoutes = require('./routes/admin.config.routes');
 const adminEventsRoutes = require('./routes/admin.events.routes');
 const adminJudgingRoutes = require('./routes/admin.judging.routes');
@@ -90,7 +91,7 @@ app.use('/api/admin/notices', adminNoticesRoutes);
 app.use('/api/admin/printouts', adminPrintoutsRoutes);
 
 // --- Judge ---
-app.use('/api/judge', judgeRoutes);
+app.use('/api/judge', portalGate(), judgeRoutes);
 app.use('/api/admin/event-staff', adminEventStaffRoutes);
 app.use('/api/admin/users', adminUsersRoutes);
 app.use('/api/admin', adminSecurityRoutes);
@@ -102,13 +103,13 @@ app.use('/api/mc', mcRoutes);
 app.use('/api/timer', timerRoutes);
 
 // --- Public registration (no auth) ---
-app.use('/api/register', registerRoutes);
+app.use('/api/register', portalGate({ allow: ['/config'] }), registerRoutes);
 
 // --- Public read-only data (no auth) ---
-app.use('/api/public', publicRoutes);
+app.use('/api/public', portalGate({ allow: ['/year'] }), publicRoutes);
 
 // --- Participant PWA (pwa-login JWT) ---
-app.use('/api/pwa', pwaRoutes);
+app.use('/api/pwa', portalGate(), pwaRoutes);
 
 // --- Serve the built frontend (single-origin) so the whole app is one URL. ---
 // Enabled only when frontend/dist exists (i.e. after `npm run build`). In local

@@ -640,4 +640,99 @@ router.post('/:id/otp/reset', requireRole(...assignRoles), async (req, res, next
   } catch (err) { next(err); }
 });
 
+// ── GET /api/admin/judges/export-xlsx — all judges + skills, bios, events ─────
+// One workbook: "Judges" sheet (one row per judge with expertise, both bios and
+// a concatenated list of events judged) + "Events judged" detail sheet (one row
+// per judge-event). Contact fields included (manage roles only).
+router.get('/export-xlsx', requireRole(...manageRoles), async (req, res, next) => {
+  try {
+    const ExcelJS = require('exceljs');
+    const { rows: yc } = await pool.query(
+      `SELECT id FROM year_config WHERE ($1::int IS NULL AND is_active = TRUE) OR id = $1 LIMIT 1`,
+      [req.query.year_id || null]);
+    const yearId = yc[0]?.id || null;
+
+    const { rows } = await pool.query(
+      `SELECT j.id, j.full_name, j.phone, j.whatsapp, j.email,
+              j.bio, j.detailed_bio, j.expertise,
+              j.is_blacklisted, j.blacklist_reason,
+              COALESCE((SELECT string_agg(DISTINCT c.name, ', ')
+                        FROM categories c
+                        WHERE c.code = ANY(j.expertise)
+                          AND ($1::int IS NULL OR c.year_id = $1)), '') AS expertise_names,
+              ev.events_judged, COALESCE(ev.event_count, 0) AS event_count
+       FROM judges j
+       LEFT JOIN LATERAL (
+         SELECT string_agg(DISTINCT e.event_code || ' \u2014 ' || e.event_name, '; ') AS events_judged,
+                COUNT(DISTINCT e.id) AS event_count
+         FROM judge_assignments ja
+         JOIN events e ON e.id = ja.event_id
+         WHERE ja.judge_id = j.id AND ($1::int IS NULL OR e.year_id = $1)
+       ) ev ON TRUE
+       ORDER BY j.full_name`, [yearId]);
+
+    const { rows: detail } = await pool.query(
+      `SELECT j.full_name AS judge, e.event_code, e.event_name,
+              c.name AS category
+       FROM judge_assignments ja
+       JOIN judges j ON j.id = ja.judge_id
+       JOIN events e ON e.id = ja.event_id
+       LEFT JOIN categories c ON c.id = e.category_id
+       WHERE ($1::int IS NULL OR e.year_id = $1)
+       GROUP BY j.full_name, e.event_code, e.event_name, c.name
+       ORDER BY j.full_name, e.event_code`, [yearId]);
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'KCA ITS';
+    wb.created = new Date();
+    const styleHeader = (ws) => {
+      const h = ws.getRow(1);
+      h.font = { bold: true };
+      h.alignment = { vertical: 'middle' };
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
+    };
+
+    const ws = wb.addWorksheet('Judges');
+    ws.columns = [
+      { header: 'Judge', key: 'full_name', width: 26 },
+      { header: 'Phone', key: 'phone', width: 15 },
+      { header: 'WhatsApp', key: 'whatsapp', width: 15 },
+      { header: 'Email', key: 'email', width: 26 },
+      { header: 'Expertise (skills)', key: 'expertise_names', width: 30 },
+      { header: 'Short bio', key: 'bio', width: 50 },
+      { header: 'Detailed bio', key: 'detailed_bio', width: 70 },
+      { header: 'No. of events judged', key: 'event_count', width: 18 },
+      { header: 'Events judged', key: 'events_judged', width: 60 },
+      { header: 'Blacklisted', key: 'blacklisted', width: 12 },
+      { header: 'Blacklist reason', key: 'blacklist_reason', width: 30 },
+    ];
+    rows.forEach((r) => ws.addRow({
+      ...r,
+      blacklisted: r.is_blacklisted ? 'Yes' : 'No',
+      events_judged: r.events_judged || '',
+    }));
+    ws.getColumn('bio').alignment = { wrapText: true, vertical: 'top' };
+    ws.getColumn('detailed_bio').alignment = { wrapText: true, vertical: 'top' };
+    ws.getColumn('events_judged').alignment = { wrapText: true, vertical: 'top' };
+    styleHeader(ws);
+
+    const wsD = wb.addWorksheet('Events judged');
+    wsD.columns = [
+      { header: 'Judge', key: 'judge', width: 26 },
+      { header: 'Event code', key: 'event_code', width: 12 },
+      { header: 'Event', key: 'event_name', width: 36 },
+      { header: 'Category', key: 'category', width: 22 },
+    ];
+    detail.forEach((r) => wsD.addRow(r));
+    styleHeader(wsD);
+
+    await logAudit({ actorId: req.user.id, actorRole: req.user.role,
+      action: 'EXPORT_JUDGES', entity: 'judges' });
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="judges.xlsx"');
+    res.send(Buffer.from(buf));
+  } catch (err) { next(err); }
+});
+
 module.exports = router;
